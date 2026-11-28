@@ -2,10 +2,11 @@
 ## Title: AntiGrief
 ## Notes: Scans your group's gear and warns you when someone rolls Need on loot that doesn't suit them.
 ## Author: Dennis Nayandin
-## Version: 1.0.0
+## Version: 1.0.1
 ## SavedVariables: AntiGriefDB
 ## OptionalDeps: Pawn
 ## Category: Group & Loot
+## X-Curse-Project-ID: 1836503
 ## IconTexture: Interface/AddOns/AntiGrief/media/minimap
 ## AddonCompartmentFunc: AntiGrief_OnAddonCompartmentClick
 ## AddonCompartmentFuncOnEnter: AntiGrief_OnAddonCompartmentEnter

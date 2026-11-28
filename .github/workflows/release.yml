@@ -4,7 +4,10 @@
 # #releases channel. Ordinary commits and merges post nothing.
 #
 # The Discord step needs the repository secret DISCORD_RELEASES_WEBHOOK (the
-# channel's webhook URL); without it that step skips quietly.
+# channel's webhook URL); without it that step skips quietly. The CurseForge
+# step needs CF_API_TOKEN (curseforge.com > My API Tokens) and uploads to the
+# project in the TOC's "## X-Curse-Project-ID", for the game version that
+# matches "## Interface"; without the token it skips quietly too.
 name: Release
 
 on:
@@ -74,3 +77,41 @@ jobs:
             }]
           }' > payload.json
           curl -fsS -H "Content-Type: application/json" -d @payload.json "$WEBHOOK"
+
+      - name: Upload to CurseForge
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          ZIP: ${{ steps.zip.outputs.path }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [ -z "$CF_API_TOKEN" ]; then
+            echo "CF_API_TOKEN is not set; skipping."
+            exit 0
+          fi
+          toc_field() { sed -n "s/^## $1:[[:space:]]*//p" AntiGrief.toc | tr -d '\r' | head -1; }
+          project="$(toc_field X-Curse-Project-ID)"
+          interface="$(toc_field Interface)"
+          case "$project$interface" in *[!0-9]*|'') echo "Bad X-Curse-Project-ID or Interface in AntiGrief.toc" >&2; exit 1;; esac
+
+          # CurseForge names game versions like "1.60.1"; the TOC has 16001
+          gamever="$((interface / 10000)).$((interface / 100 % 100)).$((interface % 100))"
+          api="https://wow.curseforge.com/api"
+          curl -sS --fail-with-body -H "X-Api-Token: $CF_API_TOKEN" "$api/game/versions" > versions.json
+          ids="$(jq -c --arg v "$gamever" '[.[] | select(.name == $v) | .id]' versions.json)"
+          if [ "$(jq length <<< "$ids")" != 1 ]; then
+            echo "Expected one CurseForge game version named $gamever, found: $ids" >&2
+            exit 1
+          fi
+
+          case "$VERSION" in
+            *alpha*) type=alpha ;;
+            *beta*|*-*) type=beta ;;
+            *) type=release ;;
+          esac
+          jq -n --arg name "AntiGrief $VERSION" --arg type "$type" --argjson ids "$ids" \
+            --rawfile notes notes.md \
+            '{ displayName: $name, releaseType: $type, gameVersions: $ids,
+               changelog: $notes, changelogType: "markdown" }' > metadata.json
+          curl -sS --fail-with-body -H "X-Api-Token: $CF_API_TOKEN" \
+            -F "metadata=<metadata.json" -F "file=@$ZIP" \
+            "$api/projects/$project/upload-file"

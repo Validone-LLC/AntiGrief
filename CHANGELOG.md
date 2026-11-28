@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.1 (2026-11-28)
+
+No in-game changes.
+
+- Adds the CurseForge project ID to the addon's TOC, so the CurseForge app recognizes installed copies and offers updates.
+- New versions are now published to CurseForge automatically alongside each GitHub release.
+
 ## 1.0.0 (2026-11-26)
 
 First public release, for WoW: Forever 1.60.1.
