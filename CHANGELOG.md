@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0 (2026-12-03)
+
+For WoW: Forever 1.60.1. Existing settings and logs carry over.
+
+- New High flag for players who have outgrown the item. A Need from someone 10 or more levels above the item's level requirement is flagged High, for example a level 33 rolling on gear from a level 15 dungeon. Players level 50 and up are exempt, because endgame gear spans a narrow level range. Items with no level requirement aren't checked.
+- Being under an item's level requirement still doesn't count against anyone, as in 1.1.0.
+
 ## 1.1.0 (2026-12-03)
 
 For WoW: Forever 1.60.1. Existing settings and logs carry over.

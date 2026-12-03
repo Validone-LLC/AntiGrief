@@ -6,7 +6,7 @@ Alerts are **private by default**. Only you see them, unless you turn on group a
 
 ## What it does
 
-- **Flags misfit Need rolls.** It checks the item against the roller's class, armor and weapon skills, stats and the gear they're wearing. If their gear hasn't been scanned yet, it inspects them first. An item's level requirement doesn't count against anyone, because Needing gear you'll grow into is normal while levelling. Each finding is rated Low, Medium or High, and you choose which level alerts you.
+- **Flags misfit Need rolls.** It checks the item against the roller's class, armor and weapon skills, stats and the gear they're wearing. If their gear hasn't been scanned yet, it inspects them first. Needing gear you'll grow into is fine. Needing gear you've outgrown is not: a roller 10 or more levels above the item's level requirement is flagged High (from level 50 up, this check is skipped). Each finding is rated Low, Medium or High, and you choose which level alerts you.
 - **Follows up on the win.** If the flagged player wins the item, you get a chat line and the raid-warning sound.
 - **Checks they equip it.** About 2 minutes after a flagged win, once nobody is fighting, it looks at the winner's gear again. If the item still isn't equipped, you get an alert with an alarm sound.
 - **Fit report on new drops.** When an item drops, it lists who in the group it suits and who it doesn't. This one is only in your chat.
