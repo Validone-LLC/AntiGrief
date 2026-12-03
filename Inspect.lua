@@ -77,12 +77,30 @@ function Inspect.Who(unit)
   return who
 end
 
-function Inspect.Queue(guid, force)
-  if not guid or queued[guid] or guid == GUID("player") then return end
+Inspect.STALE_AFTER, Inspect.LINK_RETRY = STALE_AFTER, LINK_RETRY
+
+-- True when a cache entry is missing or older than STALE_AFTER
+function Inspect.IsStale(guid)
+  local c = guid and Inspect.cache[guid]
+  return not c or (GetTime() - c.time) >= STALE_AFTER
+end
+
+-- `urgent` puts them at the front of the queue (moving them there if they
+-- were already waiting); a range/offline cooldown still applies.
+function Inspect.Queue(guid, force, urgent)
+  if not guid or guid == GUID("player") then return end
+  if queued[guid] then
+    if not urgent then return end
+    for i, g in ipairs(queue) do
+      if g == guid then table.remove(queue, i); break end
+    end
+    table.insert(queue, 1, guid)
+    return
+  end
   local c = Inspect.cache[guid]
   if c and not force and (GetTime() - c.time) < STALE_AFTER then return end
   queued[guid] = true
-  queue[#queue + 1] = guid
+  if urgent then table.insert(queue, 1, guid) else queue[#queue + 1] = guid end
 end
 
 function Inspect.QueueGroup(force)

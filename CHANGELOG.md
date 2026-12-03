@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0 (2026-12-03)
+
+For WoW: Forever 1.60.1. Existing settings and logs carry over.
+
+- An item's level requirement no longer counts against anyone. Needing gear you'll grow into is normal while levelling, so "requires level X, they're level Y" is never flagged now.
+- Rolling Need on an item now gets the roller's gear checked first if it hasn't been scanned, or the scan is over 10 minutes old. AntiGrief inspects them straight away, ahead of anyone else waiting, and waits up to 10 seconds for their gear before judging the roll. Players out of range or in combat are judged on what's known, as before, with a "gear not scanned" note. Clear misfits, like plate on a mage, are still flagged at once without waiting.
+- When a loot roll window opens, AntiGrief also refreshes the gear of any group member who hasn't been scanned, or whose scan is out of date.
+
 ## 1.0.1 (2026-11-28)
 
 No in-game changes.

@@ -5,10 +5,6 @@ local D = ns.Data
 local Rules = {}
 ns.Rules = Rules
 
--- Level requirement gap: up to LEVEL_GAP_LOW levels short is Low, up to
--- LEVEL_GAP_MEDIUM is Medium, more is High
-local LEVEL_GAP_LOW, LEVEL_GAP_MEDIUM = 2, 5
-
 -- Fixed order so finding text doesn't depend on pairs() iteration order
 local BUCKET_ORDER = { "STR", "AGI", "INT", "CASTER", "AP", "TANK" }
 
@@ -95,19 +91,15 @@ function Rules.Evaluate(link, who)
   local level = tonumber(who.level) or 0
   local className = D.ClassName(cls)
   local ilvl = ItemLevelOf(link)
-  -- minLevel and bindType are nil while the item isn't cached
-  local _, _, _, _, minLevel, _, _, _, _, _, _, _, _, bindType = D.GetItemInfo(link)
+  -- bindType is nil while the item isn't cached
+  local bindType = select(14, D.GetItemInfo(link))
   local usePawn = ns.db and ns.db.usePawn
 
-  -- 1) Level requirement. A level or two short is usually a few quests or
-  -- one dungeon away, so the severity grows with the gap.
-  if minLevel and minLevel > 0 and level > 0 and minLevel > level then
-    local gap = minLevel - level
-    local sev = (gap <= LEVEL_GAP_LOW and D.LOW) or (gap <= LEVEL_GAP_MEDIUM and D.MEDIUM) or D.HIGH
-    add(sev, ("requires level %d, they're level %d"):format(minLevel, level))
-  end
+  -- The item's level requirement isn't judged: a lower-level player Needing
+  -- gear they'll grow into is normal while levelling, not a misfit (and the
+  -- game won't let them equip it early anyway).
 
-  -- 2) Armor type
+  -- 1) Armor type
   if classID == D.CLASS_ARMOR and equipLoc ~= "INVTYPE_CLOAK" and D.ARMOR_CHECKED[subclassID] and D.ARMOR[cls] then
     local gate = D.ARMOR_LEVEL[cls] and D.ARMOR_LEVEL[cls][subclassID]
     if not D.ARMOR[cls][subclassID] then
@@ -124,14 +116,14 @@ function Rules.Evaluate(link, who)
     end
   end
 
-  -- 3) Weapon type
+  -- 2) Weapon type
   if classID == D.CLASS_WEAPON and not D.WEAPON_IGNORED[subclassID] and D.WEAPON[cls] then
     if not D.WEAPON[cls][subclassID] then
       add(D.HIGH, ("%s can't use %s"):format(className, subTypeName or "this weapon"))
     end
   end
 
-  -- 4) Stats/effects that don't suit the class (built-in buckets, Pawn as second opinion)
+  -- 3) Stats/effects that don't suit the class (built-in buckets, Pawn as second opinion)
   local statFlagged = false
   local useful = D.StatsFor(cls, who.spec) -- hybrids: current spec
   if useful then
@@ -161,7 +153,7 @@ function Rules.Evaluate(link, who)
     end
   end
 
-  -- 5) Not an upgrade over what they wear (needs a gear scan); Pawn first, item level fallback
+  -- 4) Not an upgrade over what they wear (needs a gear scan); Pawn first, item level fallback
   local slots = D.SLOTS_FOR[equipLoc]
   if who.items and slots then
     local delta = usePawn and Rules.PawnUpgradeCheck and Rules.PawnUpgradeCheck(link, who, slots)
