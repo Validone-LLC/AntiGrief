@@ -203,10 +203,10 @@ test("spell-power dagger on a warrior -> High", function()
   expectNoFinding(f, 3, "can't use")
 end)
 
-test("level-58 item on a level-45 -> High", function()
+test("level-58 item on a level-45 -> fits (level requirement isn't judged)", function()
   local f, sev = evaluate(I.robe58, { name = "Zap", class = "MAGE", level = 45 })
-  eq(sev, 3, "maxSev")
-  expectFinding(f, 3, "requires level 58, they're level 45")
+  eq(sev, 0, "maxSev")
+  eq(#f, 0, "no findings")
 end)
 
 test("Stamina + spell-damage Equip line on a rogue -> High (no duplicate Low)", function()
@@ -1762,6 +1762,8 @@ test("wins and Needs below the alert threshold are logged quietly; disabled logs
   party()
   ns.db.minSeverity = 3
   S.fire("CHAT_MSG_LOOT", NEED("Bob", I.leatherChest)) -- Low only for a warrior
+  eq(#ns.db.log, 0, "below the threshold and unscanned: held for the scan")
+  scanBob()
   S.fire("CHAT_MSG_LOOT", WON("Bob", I.leatherChest))
   eq(#ns.db.log, 2, "Low Need and Low win both in the history")
   eq(ns.db.log[2].sev, 1, "Need logged as Low"); eq(ns.db.log[1].kind, "won", "win logged")
@@ -2406,16 +2408,87 @@ end)
 
 -- Level requirement severity ---------------------------------------------------
 
-test("level requirement: 1-2 levels short is Low, 3-5 Medium, more High", function()
-  local function sevFor(level)
-    local f = evaluate(I.plateChest, { name = "Bob", class = "WARRIOR", level = level })
-    for _, x in ipairs(f) do if x.text:find("requires level", 1, true) then return x.sev end end
-  end
+test("level requirement: never a finding, however far short the roller is", function()
   local minLevel = select(5, ns.Data.GetItemInfo(I.plateChest))
-  eq(sevFor(minLevel - 1), 1, "1 short: Low"); eq(sevFor(minLevel - 2), 1, "2 short: Low")
-  eq(sevFor(minLevel - 3), 2, "3 short: Medium"); eq(sevFor(minLevel - 5), 2, "5 short: Medium")
-  eq(sevFor(minLevel - 6), 3, "6 short: High")
-  eq(sevFor(minLevel), nil, "at the level: no finding")
+  for _, short in ipairs({ 1, 2, 3, 5, 6, 15 }) do
+    local f, sev = evaluate(I.plateChest, { name = "Bob", class = "WARRIOR", level = minLevel - short })
+    eq(sev, 0, short .. " short: fits")
+    expectNoFinding(f, 1, "requires level")
+  end
+end)
+
+-- Scan on Need ------------------------------------------------------------------
+
+test("scan on Need: unscanned roller is inspected first, verdict uses the fresh gear", function()
+  party()
+  S.units.party1.class = "MAGE" -- wears a 63 cowl; the 52 cowl isn't an upgrade
+  S.fire("CHAT_MSG_LOOT", NEED("Bob", I.clothHelm52))
+  S.fire("CHAT_MSG_LOOT", ROLLED(40, I.clothHelm52, "Bob"))
+  eq(#ns.db.log, 0, "held: no verdict before the scan")
+  eq(S.chatCount("rolled Need on"), 0, "no alert yet")
+  scanBob()
+  eq(S.chatCount("rolled Need on"), 1, "one alert after the scan (select + result line held once)")
+  eq(S.chatCount("not an upgrade: item level 52 vs their"), 1, "upgrade check ran")
+  eq(S.chatCount("gear not scanned"), 0, "no unscanned note")
+  S.advance(11)
+  eq(S.chatCount("rolled Need on"), 1, "the timeout doesn't judge it again")
+  eq(#ns.db.log, 1, "logged once")
+end)
+
+test("scan on Need: no scan within 10 s -> judged anyway, with the unscanned note", function()
+  party()
+  S.units.party1.far = true -- Bob (Warrior) stays out of inspect range
+  -- High without any gear data: alerts at once, nothing held
+  S.fire("CHAT_MSG_LOOT", NEED("Bob", I.robe58))
+  eq(S.chatCount("rolled Need on"), 1, "High isn't held")
+  eq(S.chatCount("gear not scanned"), 1, "unscanned note")
+  -- Low (under the Medium threshold) without gear data: held, then judged on timeout
+  S.fire("CHAT_MSG_LOOT", NEED("Bob", I.leatherChest))
+  eq(#ns.db.log, 1, "Low held")
+  S.advance(9.5)
+  eq(#ns.db.log, 1, "still held at 9.5 s")
+  S.advance(0.5)
+  eq(#ns.db.log, 2, "logged after the 10 s timeout")
+  eq(ns.db.log[1].sev, 1, "as Low")
+  eq(S.chatCount("rolled Need on"), 1, "Low stays quiet")
+end)
+
+test("scan on Need: links not cached at the scan -> judged after Inspect's re-read", function()
+  party()
+  S.units.party1.class = "MAGE"
+  S.units.party1.lateLinks = { [1] = true } -- the 63 cowl's link arrives late
+  S.fire("CHAT_MSG_LOOT", NEED("Bob", I.clothHelm52))
+  S.advance(0.5)
+  S.units.party1.linksReadyAt = S.now + 0.3
+  S.fire("INSPECT_READY", GUID.bob)
+  eq(S.chatCount("rolled Need on"), 0, "not judged against an empty-looking head slot")
+  S.advance(0.7)
+  eq(S.chatCount("not an upgrade: item level 52 vs their"), 1, "judged on the re-read gear")
+end)
+
+test("scan on Need: the roller jumps to the front of the inspect queue", function()
+  party({ party2 = { guid = GUID.ann, name = "Ann", class = "PRIEST", level = 60, items = {} },
+          party3 = { guid = GUID.zap, name = "Zap", class = "MAGE", level = 60, items = { [1] = I.clothHelm63 } } })
+  S.fire("CHAT_MSG_LOOT", NEED("Zap", I.clothHelm52))
+  S.advance(0.5)
+  eq(S.notified[#S.notified], "party3", "Zap inspected first")
+  S.fire("INSPECT_READY", GUID.zap)
+  eq(S.chatCount("Zap|r rolled Need on"), 1, "Zap's verdict after the scan")
+end)
+
+test("scan on Need: fresh gear isn't re-inspected; a roll window refreshes stale scans", function()
+  party()
+  S.units.party1.class = "MAGE"
+  scanBob()
+  local n = #S.notified
+  S.fire("CHAT_MSG_LOOT", NEED("Bob", I.clothHelm52))
+  eq(S.chatCount("rolled Need on"), 1, "judged at once on the cached gear")
+  S.advance(2)
+  eq(#S.notified, n, "no new inspect")
+  S.advance(ns.Inspect.STALE_AFTER)
+  S.fire("START_LOOT_ROLL", 99)
+  S.advance(0.5)
+  eq(#S.notified, n + 1, "stale Bob re-inspected when the roll window opened")
 end)
 
 test("minimap: dragging moves it round the edge and saves the angle", function()

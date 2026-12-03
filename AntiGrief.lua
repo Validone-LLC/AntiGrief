@@ -26,6 +26,7 @@ local EQUIP_RECHECK_AFTER = 120 -- second look no sooner than this after the win
 local EQUIP_COMBAT_WAIT   = 600 -- ...or this long after the win even if the fighting goes on
 local EQUIP_POLL          = 5   -- how often to see whether the second look is due
 local ANNOUNCE_GAP        = 30  -- at most one group announcement this often
+local NEED_SCAN_WAIT      = 10  -- hold a Need verdict this long for an inspect of the roller's gear
 
 local PREFIX = "|cff40c0ffAntiGrief|r: "
 -- Chat window names (case-insensitive, trimmed). A tab named "AntiGrief"
@@ -417,7 +418,70 @@ local function Alert(who, link, findings, maxSev, itemNotLoaded, notify)
   Announce(key, ("[AntiGrief] %s's Need on %s doesn't look like a fit: %s"):format(short, link, findings[1].text))
 end
 
-local function Judge(name, link, attempt)
+-- Removes `x` from map[guid] (a list); true if it was there
+local function TakeFrom(map, guid, x)
+  local list = map[guid]
+  if not list then return false end
+  for i, y in ipairs(list) do
+    if y == x then
+      table.remove(list, i)
+      if #list == 0 then map[guid] = nil end
+      return true
+    end
+  end
+  return false
+end
+
+---------------------------------------------------------------------------
+-- Scan on Need: when the roller's gear is unscanned or stale, the upgrade
+-- check can't run. Unless the verdict already alerts without it, inspect
+-- them now (front of the queue) and hold the verdict until the scan lands,
+-- or NEED_SCAN_WAIT s at most (combat, out of range), then judge anyway.
+---------------------------------------------------------------------------
+local scanWaits = {} -- guid -> list of { name, link, key } held Need verdicts
+local Judge -- forward: WaitForScan and Judge call each other
+
+local function WantsScan(who, link)
+  if not who.guid or not Inspect.IsStale(who.guid) then return false end
+  local equipLoc = select(4, D.GetItemInfoInstant(link))
+  return (equipLoc and D.SLOTS_FOR[equipLoc]) and true or false
+end
+
+local function WaitForScan(who, name, link)
+  local list = scanWaits[who.guid] or {}
+  scanWaits[who.guid] = list
+  local key = ItemKey(link)
+  for _, w in ipairs(list) do
+    if w.key == key then return end -- the select and result lines of one Need
+  end
+  local w = { name = name, link = link, key = key }
+  list[#list + 1] = w
+  Inspect.Queue(who.guid, true, true)
+  C_Timer.After(NEED_SCAN_WAIT, function()
+    if TakeFrom(scanWaits, who.guid, w) then Judge(name, link, LOAD_RETRIES, true) end
+  end)
+end
+
+-- Inspect.onScan part: judge the held verdicts with the fresh gear. If some
+-- links weren't cached yet, wait for Inspect's re-read of them first.
+local function OnScanNeeds(guid, entry)
+  local list = scanWaits[guid]
+  if not list then return end
+  scanWaits[guid] = nil
+  local function run()
+    for _, w in ipairs(list) do Judge(w.name, w.link, LOAD_RETRIES, true) end
+  end
+  for slot in pairs(entry.ids or {}) do
+    if not (entry.items and entry.items[slot]) then
+      C_Timer.After(Inspect.LINK_RETRY + 0.1, run)
+      return
+    end
+  end
+  run()
+end
+
+-- `final`: don't hold the verdict for a scan (it already waited for one)
+function Judge(name, link, attempt, final)
   if not ns.db or not ns.db.enabled then return end
   local unit = UnitByName(name)
   if not unit or UnitIsUnit(unit, "player") or IsIgnored(unit, name) then return end
@@ -425,16 +489,22 @@ local function Judge(name, link, attempt)
   if not D.GetItemInfo(link) and attempt < LOAD_RETRIES then -- not cached yet
     local itemID = D.GetItemInfoInstant(link)
     if itemID and C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, itemID) end
-    C_Timer.After(1, function() Judge(name, link, attempt + 1) end)
+    C_Timer.After(1, function() Judge(name, link, attempt + 1, final) end)
     return
   end
   -- Cached now, or out of retries: judge with what we have (type checks
-  -- only need GetItemInfoInstant; level, stat and upgrade data stay nil)
+  -- only need GetItemInfoInstant; stat and upgrade data stay nil)
   local who = Inspect.Who(unit)
   if not who then return end
   local findings, maxSev = Rules.Evaluate(link, who)
-  if findings and maxSev >= D.LOW then
-    Alert(who, link, findings, maxSev, not D.GetItemInfo(link), maxSev >= (ns.db.minSeverity or 2))
+  if not findings then return end
+  local notify = maxSev >= (ns.db.minSeverity or 2)
+  if not notify and not final and WantsScan(who, link) then
+    WaitForScan(who, name, link)
+    return
+  end
+  if maxSev >= D.LOW then
+    Alert(who, link, findings, maxSev, not D.GetItemInfo(link), notify)
   end
 end
 
@@ -514,18 +584,7 @@ local function LogEquip(c, result)
   AlertSound(SOUND_NOT_EQUIPPED)
 end
 
-local function TakeCheck(guid, c)
-  local list = equipChecks[guid]
-  if not list then return false end
-  for i, x in ipairs(list) do
-    if x == c then
-      table.remove(list, i)
-      if #list == 0 then equipChecks[guid] = nil end
-      return true
-    end
-  end
-  return false
-end
+local function TakeCheck(guid, c) return TakeFrom(equipChecks, guid, c) end
 
 local StartEquipCheck -- forward: Settle and StartEquipCheck call each other
 
@@ -554,6 +613,7 @@ end
 
 -- Inspect.onScan: settle every check on this player that the scan is fresh enough for
 local function OnScan(guid, entry)
+  OnScanNeeds(guid, entry)
   local list = equipChecks[guid]
   if not list then return end
   for i = #list, 1, -1 do
@@ -1246,6 +1306,8 @@ frame:SetScript("OnEvent", function(self, event, ...)
     end
 
   elseif event == "START_LOOT_ROLL" then
+    -- someone may Need this: get unscanned or stale gear inspected now
+    if ns.db.enabled then Inspect.QueueGroup(false) end
     OnStartLootRoll(...)
 
   elseif event == "CHAT_MSG_LOOT" then
