@@ -5,6 +5,10 @@ local D = ns.Data
 local Rules = {}
 ns.Rules = Rules
 
+-- A roller OUTLEVEL_GAP or more levels above the item's required level is
+-- flagged High, unless they're level OUTLEVEL_EXEMPT or higher
+local OUTLEVEL_GAP, OUTLEVEL_EXEMPT = 10, 50
+
 -- Fixed order so finding text doesn't depend on pairs() iteration order
 local BUCKET_ORDER = { "STR", "AGI", "INT", "CASTER", "AP", "TANK" }
 
@@ -91,13 +95,21 @@ function Rules.Evaluate(link, who)
   local level = tonumber(who.level) or 0
   local className = D.ClassName(cls)
   local ilvl = ItemLevelOf(link)
-  -- bindType is nil while the item isn't cached
-  local bindType = select(14, D.GetItemInfo(link))
+  -- minLevel and bindType are nil while the item isn't cached
+  local _, _, _, _, minLevel, _, _, _, _, _, _, _, _, bindType = D.GetItemInfo(link)
   local usePawn = ns.db and ns.db.usePawn
 
-  -- The item's level requirement isn't judged: a lower-level player Needing
-  -- gear they'll grow into is normal while levelling, not a misfit (and the
-  -- game won't let them equip it early anyway).
+  -- Being under the item's level requirement isn't judged: a lower-level
+  -- player Needing gear they'll grow into is normal while levelling.
+
+  -- 0) Far over it: a high-level player Needing low-level dungeon gear (a
+  -- level 33 in a level 15 dungeon) has outgrown it. From OUTLEVEL_EXEMPT on
+  -- the level brackets of endgame gear are close together, so it's skipped.
+  if minLevel and minLevel > 1 and level > 0 and level < OUTLEVEL_EXEMPT
+      and level - minLevel >= OUTLEVEL_GAP then
+    add(D.HIGH, ("they're level %d, %d levels above the item's level %d requirement"):format(
+      level, level - minLevel, minLevel))
+  end
 
   -- 1) Armor type
   if classID == D.CLASS_ARMOR and equipLoc ~= "INVTYPE_CLOAK" and D.ARMOR_CHECKED[subclassID] and D.ARMOR[cls] then
