@@ -2417,36 +2417,14 @@ test("level requirement: never a finding, however far short the roller is", func
   end
 end)
 
-test("outlevelled: 10+ levels over the requirement is High, below level 50 only", function()
-  -- a level-17 Deadmines-style blue that a mage can use
+test("level requirement: being far over it isn't judged either (1.2.0 rule withdrawn)", function()
   local robe = S.AddItem { id = 3020, name = "Smelting Robe", classID = ARMOR, subclassID = CLOTH, subType = "Cloth",
     equipLoc = "INVTYPE_ROBE", ilvl = 22, minLevel = 17, stats = { ITEM_MOD_INTELLECT_SHORT = 5 } }
-  local function sevAt(level)
-    local _, sev = evaluate(robe, { name = "Zap", class = "MAGE", level = level })
-    return sev
+  for _, level in ipairs({ 27, 33, 49 }) do
+    local f, sev = evaluate(robe, { name = "Zap", class = "MAGE", level = level })
+    eq(sev, 0, "level " .. level .. ": fits")
+    eq(#f, 0, "level " .. level .. ": no findings")
   end
-  local f, sev = evaluate(robe, { name = "Zap", class = "MAGE", level = 33 })
-  eq(sev, 3, "level 33 on a level 17 item")
-  expectFinding(f, 3, "they're level 33, 16 levels above the item's level 17 requirement")
-  eq(sevAt(26), 0, "9 levels over: fits"); eq(sevAt(27), 3, "10 levels over: High")
-  eq(sevAt(49), 3, "level 49: still judged"); eq(sevAt(50), 0, "level 50: exempt"); eq(sevAt(60), 0, "level 60: exempt")
-  eq(sevAt(12), 0, "under the requirement: not judged")
-  -- no requirement (minLevel 0/1) or unknown roller level: not judged
-  local plain = S.AddItem { id = 3021, name = "Plain Robe", classID = ARMOR, subclassID = CLOTH, subType = "Cloth",
-    equipLoc = "INVTYPE_ROBE", ilvl = 5, minLevel = 1, stats = { ITEM_MOD_INTELLECT_SHORT = 1 } }
-  local _, plainSev = evaluate(plain, { name = "Zap", class = "MAGE", level = 40 })
-  eq(plainSev, 0, "no level requirement")
-  eq(sevAt(-1), 0, "unknown level (??)")
-end)
-
-test("outlevelled: a level-33 Need in a low dungeon alerts at once", function()
-  local robe = S.AddItem { id = 3022, name = "Smelting Robe", classID = ARMOR, subclassID = CLOTH, subType = "Cloth",
-    equipLoc = "INVTYPE_ROBE", ilvl = 22, minLevel = 17, stats = { ITEM_MOD_INTELLECT_SHORT = 5 } }
-  party()
-  S.units.party1.class = "MAGE"; S.units.party1.level = 33
-  S.fire("CHAT_MSG_LOOT", NEED("Bob", robe))
-  eq(S.chatCount("rolled Need on"), 1, "alert without waiting for a scan")
-  eq(S.chatCount("16 levels above the item's level 17 requirement (High)"), 1, "reason")
 end)
 
 -- Scan on Need ------------------------------------------------------------------

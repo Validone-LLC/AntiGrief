@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.1 (2026-12-04)
+
+For WoW: Forever 1.60.1. Existing settings and logs carry over.
+
+- Withdraws the 1.2.0 flag for players 10 or more levels above an item's level requirement. It didn't fire the way it should in real groups, so it's off while it gets reworked. Item level requirements are no longer judged at all, the same as in 1.1.0.
+
 ## 1.2.0 (2026-12-03)
 
 For WoW: Forever 1.60.1. Existing settings and logs carry over.
