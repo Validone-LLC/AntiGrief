@@ -93,7 +93,7 @@ function Rules.Evaluate(link, who)
   local ilvl = ItemLevelOf(link)
   -- bindType is nil while the item isn't cached
   local bindType = select(14, D.GetItemInfo(link))
-  local usePawn = ns.db and ns.db.usePawn
+  local useFMB = ns.db and ns.db.useFMB
 
   -- The item's level requirement isn't judged: a lower-level player Needing
   -- gear they'll grow into is normal while levelling, not a misfit (and the
@@ -123,7 +123,7 @@ function Rules.Evaluate(link, who)
     end
   end
 
-  -- 3) Stats/effects that don't suit the class (built-in buckets, Pawn as second opinion)
+  -- 3) Stats/effects that don't suit the class (built-in buckets, ForeverMyBIS as second opinion)
   local statFlagged = false
   local useful = D.StatsFor(cls, who.spec) -- hybrids: current spec
   if useful then
@@ -146,22 +146,26 @@ function Rules.Evaluate(link, who)
       end
     end
   end
-  if not statFlagged and usePawn and Rules.PawnBestScore then
-    local best = Rules.PawnBestScore(link, cls)
+  if not statFlagged and useFMB and Rules.FMBBestScore then
+    local best, specName = Rules.FMBBestScore(link, who, equipLoc)
     if best and best <= 0 then
-      add(D.HIGH, ("no value under any %s Pawn scale"):format(className))
+      add(D.HIGH, ("no value for %s in ForeverMyBIS"):format(
+        specName and ("their spec (" .. specName .. ")") or ("any " .. className .. " spec")))
     end
   end
 
-  -- 4) Not an upgrade over what they wear (needs a gear scan); Pawn first, item level fallback
+  -- 4) Not an upgrade over what they wear (needs a gear scan); ForeverMyBIS
+  -- first, item level fallback
   local slots = D.SLOTS_FOR[equipLoc]
   if who.items and slots then
-    local delta = usePawn and Rules.PawnUpgradeCheck and Rules.PawnUpgradeCheck(link, who, slots)
+    local delta, specName
+    if useFMB and Rules.FMBUpgradeCheck then delta, specName = Rules.FMBUpgradeCheck(link, who, slots) end
     if delta then
       if delta < 0 then
         local sev = (delta <= -0.2) and D.HIGH or D.MEDIUM
-        add(sev, ("not an upgrade: Pawn scores it %d%% below their current %s under every %s spec"):format(
-          math.floor(-delta * 100 + 0.5), _G[equipLoc] or "item", className))
+        add(sev, ("not an upgrade: ForeverMyBIS scores it %d%% below their current %s for %s"):format(
+          math.floor(-delta * 100 + 0.5), _G[equipLoc] or "item",
+          specName and ("their spec (" .. specName .. ")") or ("every " .. className .. " spec")))
       end
     elseif ilvl then
       -- an empty slot always counts as an upgrade; otherwise compare to the lowest

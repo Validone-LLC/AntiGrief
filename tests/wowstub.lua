@@ -199,7 +199,7 @@ C_ChatInfo = {
   SendChatMessage = function(msg, channel) S.sent[#S.sent + 1] = { msg = msg, channel = channel } end,
   InChatMessagingLockdown = function() return S.chatLockdown end,
 }
-PawnIsInitialized = nil
+ForeverMyBis = nil -- optional addon; tests install a fake
 LE_PARTY_CATEGORY_HOME = 1
 LE_PARTY_CATEGORY_INSTANCE = 2
 SlashCmdList = {}

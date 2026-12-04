@@ -5,13 +5,14 @@ local D, Inspect, Rules = ns.Data, ns.Inspect, ns.Rules
 
 local DEFAULTS = {
   enabled = true, minSeverity = 2, sound = true, screen = true,
-  announce = false, dropReport = true, upgradeMargin = 8, usePawn = true, log = {},
+  announce = false, dropReport = true, upgradeMargin = 8, useFMB = true, log = {},
   minimapButton = true, minimapAngle = 225,
   ignore = {}, skipFriends = true, tooltip = true, lootBadge = true,
 }
 -- Keys from older versions, removed from the saved settings on load.
--- `hints` (off by default) was replaced by `dropReport` (on by default).
-local RETIRED_KEYS = { "hints" }
+-- `hints` (off by default) was replaced by `dropReport` (on by default);
+-- `usePawn` by `useFMB` (1.3.0: ForeverMyBIS replaced Pawn).
+local RETIRED_KEYS = { "hints", "usePawn" }
 
 local DEDUPE_WINDOW = 60  -- seconds; select line and result line alert once
 local LOG_MAX       = 50
@@ -855,7 +856,7 @@ local HELP = {
   "/ag sev 1-3 - alert threshold (1 Low, 2 Medium, 3 High)",
   "/ag margin 0-30 - item-level gap for the upgrade check",
   "/ag drops - toggle the fit report on new drops (alias: hints)",
-  "/ag sound | screen | announce | pawn | minimap | tooltip | badge | friends - toggle",
+  "/ag sound | screen | announce | fmb | minimap | tooltip | badge | friends - toggle",
   "/ag ignore <name> - never flag this player (again to undo); /ag ignore lists them",
   "/ag log - open the log window (filters, per-player totals)",
   "/ag history | clear - full history in an AG Logs chat tab, or clear the log",
@@ -1105,12 +1106,12 @@ SlashCmdList.ANTIGRIEF = function(input)
 
   elseif cmd == "status" then
     local scanned, total, queued = Inspect.Status()
-    local pawn = Rules.PawnAvailable and Rules.PawnAvailable()
+    local fmb = Rules.FMBAvailable and Rules.FMBAvailable()
     Print(("%s | alerts at %s+ | scanned %d/%d, %d queued"):format(
       OnOff(ns.db.enabled), D.SEV_NAME[ns.db.minSeverity] or "?", scanned, total, queued))
-    Line(("sound %s, banner %s, announce %s, drop report %s, Pawn %s%s, margin %s"):format(
+    Line(("sound %s, banner %s, announce %s, drop report %s, ForeverMyBIS %s%s, margin %s"):format(
       OnOff(ns.db.sound), OnOff(ns.db.screen), OnOff(ns.db.announce), OnOff(ns.db.dropReport),
-      OnOff(ns.db.usePawn), pawn and "" or " (not loaded)", tostring(ns.db.upgradeMargin)))
+      OnOff(ns.db.useFMB), fmb and "" or " (not loaded)", tostring(ns.db.upgradeMargin)))
     Line(("tooltip lines %s, roll-window badge %s, skip friends/guild %s"):format(
       OnOff(ns.db.tooltip), OnOff(ns.db.lootBadge), OnOff(ns.db.skipFriends)))
     local _, ownTab = OutputFrame()
@@ -1173,7 +1174,7 @@ SlashCmdList.ANTIGRIEF = function(input)
   elseif cmd == "screen" then Toggle("screen", "Banner")
   elseif cmd == "announce" then Toggle("announce", "Group announce")
   elseif cmd == "drops" or cmd == "hints" then Toggle("dropReport", "Drop report")
-  elseif cmd == "pawn" then Toggle("usePawn", "Pawn scoring")
+  elseif cmd == "fmb" then Toggle("useFMB", "ForeverMyBIS scoring")
   elseif cmd == "minimap" then Toggle("minimapButton", "Minimap button")
   elseif cmd == "tooltip" then Toggle("tooltip", "Item tooltip lines")
   elseif cmd == "badge" then Toggle("lootBadge", "Roll-window badge")
