@@ -65,8 +65,10 @@ local CONTROLS = {
   { key = "scorer", kind = DROPDOWN, default = 1, label = "Gear scoring",
     tooltip = "What decides whether a Need is an upgrade for the roller, and whether an item is worth anything to their class.",
     choices = {
-      { 1, "Automatic",       "ForeverMyBIS if it's installed, otherwise Pawn, otherwise item level." },
+      -- values are saved: Forever Leveling BiS came later, so it's 5
+      { 1, "Automatic",       "ForeverMyBIS if it's installed, otherwise Forever Leveling BiS, otherwise Pawn, otherwise item level." },
       { 2, "ForeverMyBIS",    "Score by ForeverMyBIS for the roller's class, spec and level. Without the addon, item level is used." },
+      { 5, "Forever Leveling BiS", "Score by Forever Leveling BiS's stat weights for the roller's class, spec and level. Without the addon, item level is used." },
       { 3, "Pawn",            "Score by Pawn's scales for the roller's class. Without the addon, item level is used." },
       { 4, "Item level only", "Compare item levels against the upgrade margin. No scoring addon is used." },
     } },

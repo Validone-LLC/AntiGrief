@@ -851,6 +851,8 @@ end
 local SCORING_WORDS = {
   auto = Rules.SCORER_AUTO, automatic = Rules.SCORER_AUTO,
   fmb = Rules.SCORER_FMB, forevermybis = Rules.SCORER_FMB, mybis = Rules.SCORER_FMB,
+  flb = Rules.SCORER_FLB, flbis = Rules.SCORER_FLB, levelingbis = Rules.SCORER_FLB,
+  foreverlevelingbis = Rules.SCORER_FLB,
   pawn = Rules.SCORER_PAWN,
   ilvl = Rules.SCORER_ILVL, ilevel = Rules.SCORER_ILVL, itemlevel = Rules.SCORER_ILVL,
 }
@@ -859,7 +861,8 @@ local SCORING_WORDS = {
 local function ScoringStatus()
   local choice = ns.db.scorer
   local active = Rules.ActiveScorer()
-  local using = (active == "fmb" and "ForeverMyBIS") or (active == "pawn" and "Pawn") or "item level"
+  local using = (active == "fmb" and "ForeverMyBIS") or (active == "flb" and "Forever Leveling BiS")
+    or (active == "pawn" and "Pawn") or "item level"
   if choice == Rules.SCORER_ILVL then return "item level only" end
   if choice == Rules.SCORER_AUTO then return "automatic (using " .. using .. ")" end
   local name = Rules.SCORER_NAME[choice] or "?"
@@ -876,7 +879,7 @@ local HELP = {
   "/ag sev 1-3 - alert threshold (1 Low, 2 Medium, 3 High)",
   "/ag margin 0-30 - item-level gap for the upgrade check",
   "/ag drops - toggle the fit report on new drops (alias: hints)",
-  "/ag scoring auto | fmb | pawn | ilvl - what judges upgrades: ForeverMyBIS, Pawn or item level",
+  "/ag scoring auto | fmb | flb | pawn | ilvl - what judges upgrades: ForeverMyBIS, Forever Leveling BiS, Pawn or item level",
   "/ag sound | screen | announce | minimap | tooltip | badge | friends - toggle",
   "/ag ignore <name> - never flag this player (again to undo); /ag ignore lists them",
   "/ag log - open the log window (filters, per-player totals)",
@@ -1201,7 +1204,7 @@ SlashCmdList.ANTIGRIEF = function(input)
       ns.db.scorer = choice
       Changed("scorer")
     elseif rest ~= "" then
-      Print("usage: /ag scoring auto | fmb | pawn | ilvl")
+      Print("usage: /ag scoring auto | fmb | flb | pawn | ilvl")
       return
     end
     Print("gear scoring: " .. ScoringStatus())

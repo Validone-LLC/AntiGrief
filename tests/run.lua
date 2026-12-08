@@ -12,7 +12,7 @@ local function path(p) return root .. "/" .. p end
 
 local ADDON = "AntiGrief"
 -- Same order as AntiGrief.toc
-local TOC = { "Data.lua", "Inspect.lua", "Rules.lua", "Pawn.lua", "FMB.lua", "Config.lua", "Notice.lua", "Minimap.lua", "LogWindow.lua", "LootUI.lua", "AntiGrief.lua" }
+local TOC = { "Data.lua", "Inspect.lua", "Rules.lua", "Pawn.lua", "FMB.lua", "FLBiS.lua", "Config.lua", "Notice.lua", "Minimap.lua", "LogWindow.lua", "LootUI.lua", "AntiGrief.lua" }
 -- Config.lua (the options panel) is written separately; while it isn't in
 -- the repo the suite runs without it.
 local OPTIONAL = { ["Config.lua"] = true }
@@ -1167,6 +1167,170 @@ test("fmb: rings - each slot scored with its own key; the weaker ring is the one
     "an empty ring slot -> nil (always an upgrade)")
 end)
 
+-- Forever Leveling BiS (fake ForeverLevelingBiS_API, shaped like version 5) ----
+
+local FLB_SPECS = {
+  WARRIOR = { "arms", "fury", "protection" },
+  MAGE = { "arcane", "fire", "frost" },
+  HUNTER = { "beastmastery", "marksmanship", "survival", "survivalmelee" },
+  DRUID = { "balance", "feral", "bear", "restoration" },
+}
+-- weights[class][spec] = weight table (missing = unknown spec -> nil)
+local function fakeFLB(weights)
+  local calls = {}
+  local function copy(t) local o = {} for k, v in pairs(t) do o[k] = v end return o end
+  local a = { version = 5, UPGRADE_GAIN = 0.05 }
+  a.GetSpecs = function(cls) return FLB_SPECS[cls] and copy(FLB_SPECS[cls]) end
+  a.GetWeights = function(cls, spec, level, setup)
+    calls[#calls + 1] = { class = cls, spec = spec, level = level, setup = setup }
+    if a.fail then error("boom") end
+    local w = weights[cls] and weights[cls][spec]
+    if not w then return nil end
+    return copy(w), { source = "model" }
+  end
+  ForeverLevelingBiS_API = a
+  return a, calls
+end
+local function sameFor(cls, w) -- every spec of the class gets weights w
+  local t = {}
+  for _, s in ipairs(FLB_SPECS[cls]) do t[s] = w end
+  return { [cls] = t }
+end
+
+test("flb: not loaded, too old or not the API -> unused, item-level fallback", function()
+  eq(ns.Rules.FLBAvailable(), false, "not installed")
+  ForeverLevelingBiS_API = { version = 1, IsUpgrade = function() end, OnChanged = function() end }
+  eq(ns.Rules.FLBAvailable(), false, "version 1 has no GetWeights")
+  ForeverLevelingBiS_API = { version = 5 }
+  eq(ns.Rules.FLBAvailable(), false, "incomplete table")
+  local f, sev = evaluate(I.clothHelm52, { name = "Zap", class = "MAGE", level = 60, items = { [1] = I.clothHelm63 } })
+  eq(sev, 2, "item-level Medium"); expectNoFinding(f, 2, "Forever Leveling BiS")
+  fakeFLB({})
+  eq(ns.Rules.FLBAvailable(), true, "version 5 with GetWeights")
+end)
+
+test("flb: items scored with its weights for the roller; worse for every spec -> High", function()
+  -- plateChest: 20 str, 28 sta = 68; plateChestBoE: 15 str = 30 -> 56% worse
+  fakeFLB(sameFor("WARRIOR", { str = 2, sta = 1 }))
+  eq(ns.Rules.ActiveScorer(), "flb", "Automatic picks it when it's the only one")
+  eq(ns.Rules.FLBBestScore(I.plateChest, bobChest(), "INVTYPE_CHEST"), 68, "20x2 + 28x1")
+  local f, sev = evaluate(I.plateChestBoE, bobChest())
+  eq(sev, 3, "High " .. dump(f))
+  expectFinding(f, 3, "not an upgrade: Forever Leveling BiS scores it 56% below their current Chest for every Warrior spec")
+end)
+
+test("flb: the best spec decides; a known spec is judged alone, named, at the roller's level", function()
+  local _, calls = fakeFLB({ WARRIOR = { arms = { sta = 1 }, fury = { str = 10 }, protection = { sta = 1 } } })
+  -- unknown spec: Fury loves str, so the 15-str chest is only 25% worse there (150 vs 200), not 100% as for Arms
+  local f, sev = evaluate(I.plateChestBoE, bobChest())
+  eq(sev, 3, "High via Fury " .. dump(f))
+  expectFinding(f, 3, "scores it 25% below their current Chest for every Warrior spec")
+  -- Arms (71) alone: 0 vs 28 -> 100% worse, named
+  f, sev = evaluate(I.plateChestBoE, bobChest({ spec = 71, level = 42 }))
+  eq(sev, 3, "High for Arms " .. dump(f))
+  expectFinding(f, 3, "scores it 100% below their current Chest for their spec (Arms)")
+  eq(calls[#calls].spec, "arms", "only Arms asked"); eq(calls[#calls].level, 42, "roller's level")
+  eq(calls[#calls].class, "WARRIOR", "roller's class")
+  ns.Rules.FLBUpgradeCheck(I.plateChestBoE, bobChest({ level = 0 }), { 5 })
+  eq(calls[#calls].level, 60, "unknown level -> 60, never your own")
+  ns.Rules.FLBUpgradeCheck(I.plateChestBoE, bobChest({ level = 63 }), { 5 })
+  eq(calls[#calls].level, 60, "above 60 -> 60")
+end)
+
+test("flb: Blizzard spec IDs map to its spec keys (druid bear, hunter)", function()
+  eq(#ns.Rules.FLBSpecsFor("DRUID", 104), 0, "not installed: none")
+  fakeFLB({})
+  eq(ns.Rules.FLBSpecsFor("DRUID", 103)[1], "feral", "103 = feral (cat)")
+  eq(#ns.Rules.FLBSpecsFor("DRUID", 104), 1, "one spec")
+  eq(ns.Rules.FLBSpecsFor("DRUID", 104)[1], "bear", "104 = bear")
+  eq(ns.Rules.FLBSpecsFor("HUNTER", 253)[1], "beastmastery", "253 = beastmastery")
+  eq(#ns.Rules.FLBSpecsFor("HUNTER", nil), 4, "no spec: all four hunter specs")
+  eq(#ns.Rules.FLBSpecsFor("WARRIOR", 62), 3, "a mage spec ID on a warrior: all warrior specs")
+  fakeFLB({ DRUID = { bear = { sta = 1 } } })
+  local _, specName = ns.Rules.FLBBestScore(I.leatherChest, { class = "DRUID", spec = 104, level = 60 }, "INVTYPE_CHEST")
+  eq(specName, "Feral (bear)", "named for players")
+end)
+
+test("flb: weapons - DPS and speed against the reference; the off hand at half DPS", function()
+  local sword = S.AddItem { id = 3101, name = "Slow Greatsword", classID = WEAPON, subclassID = SWORD2,
+    itemType = "Weapon", subType = "Two-Handed Swords", equipLoc = "INVTYPE_2HWEAPON", ilvl = 60, minLevel = 55,
+    speed = 3.6, stats = { ITEM_MOD_STRENGTH_SHORT = 10, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 50 } }
+  local a = fakeFLB(sameFor("WARRIOR", { str = 1, dps = 10, speed = 2 }))
+  local who = { class = "WARRIOR", spec = 71, level = 60 }
+  -- 10 + 50x10 + (3.6 - 3.3)x10x2 = 516
+  local v = ns.Rules.FLBBestScore(sword, who, "INVTYPE_2HWEAPON")
+  ok(math.abs(v - 516) < 1e-9, "two-hander from the 3.3 s reference: " .. tostring(v))
+  a.GetWeights = function() return { str = 1, dps = 10, speed = 2, speedRef = 3.6 } end
+  v = ns.Rules.FLBBestScore(sword, who, "INVTYPE_2HWEAPON")
+  ok(math.abs(v - 510) < 1e-9, "the weights' own reference wins: " .. tostring(v))
+  a.GetWeights = function() return { str = 1, dps = 10, speed = -1000 } end
+  v = ns.Rules.FLBBestScore(sword, who, "INVTYPE_2HWEAPON")
+  eq(v, 10, "DPS and speed never below 0")
+  -- one-hander: main hand (16) vs off hand (17, half the dps weight without ohDps)
+  local blade = S.AddItem { id = 3102, name = "Plain Blade", classID = WEAPON, subclassID = DAGGER,
+    itemType = "Weapon", subType = "Daggers", equipLoc = "INVTYPE_WEAPON", ilvl = 60, minLevel = 55,
+    stats = { ITEM_MOD_AGILITY_SHORT = 1, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 40 } }
+  local old = S.AddItem { id = 3103, name = "Old Blade", classID = WEAPON, subclassID = DAGGER,
+    itemType = "Weapon", subType = "Daggers", equipLoc = "INVTYPE_WEAPON", ilvl = 60, minLevel = 55,
+    stats = { ITEM_MOD_AGILITY_SHORT = 1, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 30 } }
+  fakeFLB({ ROGUE = { combat = { agi = 1, dps = 10 } } })
+  FLB_SPECS.ROGUE = { "combat" }
+  -- 16: 401 vs 301 (+33%); 17: 201 vs 151 (+33%) -> best +33%
+  local delta = ns.Rules.FLBUpgradeCheck(blade, { class = "ROGUE", level = 60, items = { [16] = old, [17] = old } }, { 16, 17 })
+  ok(delta and math.abs(delta - 100 / 301) < 1e-9, "main hand delta wins: " .. tostring(delta))
+  local offOnly = S.AddItem { id = 3107, name = "Left-Hand Blade", classID = WEAPON, subclassID = DAGGER,
+    itemType = "Weapon", subType = "Daggers", equipLoc = "INVTYPE_WEAPONOFFHAND", ilvl = 60, minLevel = 55,
+    stats = { ITEM_MOD_AGILITY_SHORT = 1, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 40 } }
+  eq(ns.Rules.FLBBestScore(offOnly, { class = "ROGUE", level = 60 }, "INVTYPE_WEAPONOFFHAND"), 201, "off hand: 1 + 40 x 10 / 2")
+  local a2 = fakeFLB({ ROGUE = { combat = { agi = 1, dps = 10, ohDps = 7 } } })
+  eq(ns.Rules.FLBBestScore(offOnly, { class = "ROGUE", level = 60 }, "INVTYPE_WEAPONOFFHAND"), 281, "its own ohDps: 1 + 40 x 7")
+  ok(a2, "fake")
+  FLB_SPECS.ROGUE = nil
+end)
+
+test("flb: Forever's % hit and crit count, from Equip: lines or as rating", function()
+  local precise = S.AddItem { id = 3104, name = "Ring of Precision", classID = ARMOR, subclassID = 0,
+    subType = "Miscellaneous", equipLoc = "INVTYPE_FINGER", ilvl = 60, minLevel = 55,
+    stats = { ITEM_MOD_STAMINA_SHORT = 5, ITEM_MOD_CRIT_RATING_SHORT = 14 },
+    effects = { "Equip: Improves your chance to hit by 2%." } }
+  fakeFLB(sameFor("WARRIOR", { sta = 1, hitPct = 20, critPct = 25 }))
+  -- 5 + 2% hit x 20 + (14 rating = 1%) crit x 25 = 70
+  eq(ns.Rules.FLBBestScore(precise, { class = "WARRIOR", level = 60 }, "INVTYPE_FINGER"), 70, "5 + 40 + 25")
+end)
+
+test("flb: no value for any spec -> High; armor/damage-only and trinkets exempt", function()
+  fakeFLB(sameFor("HUNTER", { int = 1 })) -- no hunter spec values agility here
+  local f, sev = evaluate(I.leatherChest, { name = "Hun", class = "HUNTER", level = 60 })
+  eq(sev, 3, "High " .. dump(f))
+  expectFinding(f, 3, "no value for any Hunter spec in Forever Leveling BiS")
+  local plain = S.AddItem { id = 3105, name = "Plain Vest", classID = ARMOR, subclassID = LEATHER,
+    subType = "Leather", equipLoc = "INVTYPE_CHEST", ilvl = 60, minLevel = 55, stats = { RESISTANCE0_NAME = 120 } }
+  f = evaluate(plain, { name = "Hun", class = "HUNTER", level = 60 })
+  expectNoFinding(f, 3, "no value")
+  local trinket = S.AddItem { id = 3106, name = "Odd Charm", classID = ARMOR, subclassID = 0, subType = "Miscellaneous",
+    equipLoc = "INVTYPE_TRINKET", ilvl = 60, minLevel = 55, stats = { ITEM_MOD_SPIRIT_SHORT = 4 } }
+  local _, tsev = evaluate(trinket, { name = "Hun", class = "HUNTER", level = 60 })
+  eq(tsev, 0, "a trinket's effect isn't scored here, so never 'no value'")
+end)
+
+test("flb: can't tell (item loading, no weights, error, empty slot) -> item-level fallback", function()
+  local zap = { name = "Zap", class = "MAGE", level = 60, items = { [1] = I.clothHelm63 } }
+  fakeFLB(sameFor("MAGE", { int = 1 }))
+  local stats = ns.Data.GetItemStats
+  ns.Data.GetItemStats = function() return {} end -- not loaded yet (and not cached as empty)
+  eq(ns.Rules.FLBUpgradeCheck(I.clothHelm52, zap, { 1 }), nil, "item not loaded")
+  ns.Data.GetItemStats = stats
+  local delta = ns.Rules.FLBUpgradeCheck(I.clothHelm52, zap, { 1 })
+  ok(delta and math.abs(delta + 0.4) < 1e-9, "scored once loaded (12 vs 20): " .. tostring(delta))
+  eq(ns.Rules.FLBUpgradeCheck(I.clothHelm52, { class = "MAGE", level = 60, items = {} }, { 1 }), nil, "empty slot")
+  fakeFLB(sameFor("MAGE", { int = 1 })).fail = true
+  eq(ns.Rules.FLBUpgradeCheck(I.clothHelm52, zap, { 1 }), nil, "an API error -> can't tell")
+  fakeFLB({}) -- no weights for anyone
+  eq(ns.Rules.FLBUpgradeCheck(I.clothHelm52, zap, { 1 }), nil, "no weights")
+  local _, sev = evaluate(I.clothHelm52, zap)
+  eq(sev, 2, "item-level Medium still applies")
+end)
+
 -- Pawn (fake Pawn 2.14.1 API) -------------------------------------------------
 
 -- values[itemID][scale] = { Value, UnenchantedValue }
@@ -1279,18 +1443,36 @@ local function pawnWarrior25Below() -- Pawn: plateChestBoE 25% below plateChest 
   PawnIsInitialized = true
 end
 
-test("scoring: Automatic uses ForeverMyBIS, then Pawn, then item level", function()
+test("scoring: Automatic uses ForeverMyBIS, then Forever Leveling BiS, then Pawn, then item level", function()
   eq(ns.db.scorer, ns.Rules.SCORER_AUTO, "default Automatic")
-  eq(ns.Rules.ActiveScorer(), nil, "neither installed: item level")
+  eq(ns.Rules.ActiveScorer(), nil, "none installed: item level")
   pawnWarrior25Below()
   eq(ns.Rules.ActiveScorer(), "pawn", "Pawn only")
   local f, sev = evaluate(I.plateChestBoE, bobChest())
   eq(sev, 3, "Pawn judged it " .. dump(f))
   expectFinding(f, 3, "not an upgrade: Pawn scores it 25% below their current Chest under every Warrior spec")
-  fakeFMB(warriorScores({ [1011] = { 50, 50, 50 }, [1001] = { 40, 40, 40 } }))
-  eq(ns.Rules.ActiveScorer(), "fmb", "both: ForeverMyBIS")
+  fakeFLB(sameFor("WARRIOR", { str = 1 })) -- 15 vs 20 str: 25% worse
+  eq(ns.Rules.ActiveScorer(), "flb", "Forever Leveling BiS over Pawn")
   f, sev = evaluate(I.plateChestBoE, bobChest())
-  eq(sev, 0, "ForeverMyBIS says upgrade, Pawn not asked " .. dump(f))
+  eq(sev, 3, "Forever Leveling BiS judged it " .. dump(f))
+  expectFinding(f, 3, "not an upgrade: Forever Leveling BiS scores it 25% below")
+  expectNoFinding(f, 3, "Pawn scores")
+  fakeFMB(warriorScores({ [1011] = { 50, 50, 50 }, [1001] = { 40, 40, 40 } }))
+  eq(ns.Rules.ActiveScorer(), "fmb", "all three: ForeverMyBIS")
+  f, sev = evaluate(I.plateChestBoE, bobChest())
+  eq(sev, 0, "ForeverMyBIS says upgrade, the others not asked " .. dump(f))
+end)
+
+test("scoring: Forever Leveling BiS chosen is used even with the others installed", function()
+  pawnWarrior25Below()
+  fakeFMB(warriorScores({ [1011] = { 50, 50, 50 }, [1001] = { 40, 40, 40 } }))
+  fakeFLB(sameFor("WARRIOR", { str = 1 }))
+  ns.db.scorer = ns.Rules.SCORER_FLB
+  eq(ns.Rules.ActiveScorer(), "flb", "chosen")
+  local f = evaluate(I.plateChestBoE, bobChest())
+  expectFinding(f, 3, "Forever Leveling BiS scores it 25% below")
+  ForeverLevelingBiS_API = nil
+  eq(ns.Rules.ActiveScorer(), nil, "chosen but not loaded: item level, not another addon")
 end)
 
 test("scoring: a chosen addon is used even when the other is installed", function()
@@ -1347,12 +1529,17 @@ test("scoring: /ag scoring sets the choice and reports what's in use", function(
   cmd("scoring item level")
   eq(ns.db.scorer, ns.Rules.SCORER_ILVL, "'item level' with a space")
   eq(S.chatCount("gear scoring: item level only"), 1, "item level")
+  cmd("scoring flb")
+  eq(ns.db.scorer, ns.Rules.SCORER_FLB, "flb")
+  eq(S.chatCount("gear scoring: Forever Leveling BiS (not loaded, using item level)"), 1, "FLBiS missing")
+  cmd("scoring Forever Leveling BiS")
+  eq(ns.db.scorer, ns.Rules.SCORER_FLB, "full name with spaces")
   cmd("scoring auto")
   eq(ns.db.scorer, ns.Rules.SCORER_AUTO, "auto")
   eq(S.chatCount("gear scoring: automatic (using ForeverMyBIS)"), 1, "auto picks ForeverMyBIS")
   cmd("scoring gearscore")
   eq(ns.db.scorer, ns.Rules.SCORER_AUTO, "unknown word changes nothing")
-  eq(S.chatCount("usage: /ag scoring auto | fmb | pawn | ilvl"), 1, "usage")
+  eq(S.chatCount("usage: /ag scoring auto | fmb | flb | pawn | ilvl"), 1, "usage")
   cmd("status")
   eq(S.chatCount("gear scoring: automatic (using ForeverMyBIS)"), 2, "status line")
 end)
@@ -1804,9 +1991,13 @@ if HAS_CONFIG then
     eq(#choices, 3, "severity choices"); eq(choices[1].value, 1, "Low"); eq(choices[3].value, 3, "High")
     eq(sev:GetDefaultValue(), 2, "severity default")
     choices = scoring.options()
-    eq(#choices, 4, "scoring choices")
-    for i, label in ipairs(ns.Rules.SCORER_NAME) do
-      eq(choices[i].value, i, label .. " value"); eq(choices[i].label, label, "choice " .. i .. " label")
+    eq(#choices, #ns.Rules.SCORER_NAME, "scoring choices")
+    -- menu order; the values are the saved numbers (Forever Leveling BiS came later: 5)
+    local R = ns.Rules
+    local ORDER = { R.SCORER_AUTO, R.SCORER_FMB, R.SCORER_FLB, R.SCORER_PAWN, R.SCORER_ILVL }
+    eq(R.SCORER_FLB, 5, "FLB is 5")
+    for i, value in ipairs(ORDER) do
+      eq(choices[i].value, value, "choice " .. i .. " value"); eq(choices[i].label, R.SCORER_NAME[value], "choice " .. i .. " label")
     end
     local SPEC_DEFAULTS = { enabled = true, minSeverity = 2, sound = true, screen = true, announce = false,
       dropReport = true, upgradeMargin = 8, scorer = 1, minimapButton = true }
@@ -2525,7 +2716,8 @@ test("notice: shown once, 5 s after entering the world, with what's installed", 
   local f = noticeFrame()
   ok(f and f:IsShown(), "shown")
   local text = noticeText(f)
-  ok(text:find("Supported: ForeverMyBIS (recommended) and Pawn.", 1, true), "supported tools, FMB recommended")
+  ok(text:find("Supported: ForeverMyBIS (recommended), Forever Leveling BiS and Pawn.", 1, true), "supported tools, FMB recommended")
+  ok(text:find("Forever Leveling BiS: |cff999999not installed", 1, true), "FLBiS not installed")
   ok(text:find("must be installed for AntiGrief to use it", 1, true), "must be installed")
   ok(text:find("basic item-level comparison", 1, true), "fallback named")
   ok(text:find("ForeverMyBIS: |cff999999not installed", 1, true), "FMB not installed")
@@ -2601,7 +2793,7 @@ test("notice: if the window can't be built, it says it in chat once", function()
   CreateFrame = function() error("no frames") end
   S.advance(6)
   CreateFrame = cf
-  eq(S.chatCount("new Gear scoring option. ForeverMyBIS (recommended) or Pawn must be installed"), 1, "chat line")
+  eq(S.chatCount("new Gear scoring option. ForeverMyBIS (recommended), Forever Leveling BiS or Pawn must be installed"), 1, "chat line")
   eq(ns.db.scoringNoticeSeen, true, "not repeated")
 end)
 

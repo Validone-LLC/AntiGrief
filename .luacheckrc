@@ -49,6 +49,8 @@ read_globals = {
   "PawnGetItemData", "PawnGetSingleValueFromItem", "PawnGetAllScalesEx", "PawnIsInitialized",
   -- optional ForeverMyBIS addon (one global table)
   "ForeverMyBis",
+  -- optional Forever Leveling BiS public API (one global table)
+  "ForeverLevelingBiS_API",
 }
 
 -- The test stub defines fake WoW globals and the runner reassigns some of

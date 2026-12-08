@@ -202,6 +202,7 @@ C_ChatInfo = {
 }
 ForeverMyBis = nil -- optional addon; tests install a fake
 PawnIsInitialized = nil
+ForeverLevelingBiS_API = nil
 LE_PARTY_CATEGORY_HOME = 1
 LE_PARTY_CATEGORY_INSTANCE = 2
 SlashCmdList = {}
@@ -328,6 +329,7 @@ C_TooltipInfo = {
     local d = lookup(link)
     if not d then return nil end
     local lines = { { leftText = d.name } }
+    if d.speed then lines[#lines + 1] = { leftText = "10 - 20 Damage", rightText = ("Speed %.2f"):format(d.speed) } end
     for _, e in ipairs(d.effects or {}) do lines[#lines + 1] = { leftText = "|cff00ff00" .. e .. "|r" } end
     return { lines = lines }
   end,
@@ -526,8 +528,12 @@ Settings = {
     assert(type(options) == "function", "CreateDropdown needs an options function")
     local entries = options()
     assert(type(entries) == "table", "dropdown options must return a table")
-    for i = 1, 3 do
-      assert(entries[i] and entries[i].value == i, "dropdown entry " .. i .. " must have value " .. i)
+    assert(#entries >= 2, "a dropdown needs choices")
+    local seen = {}
+    for i, e in ipairs(entries) do
+      assert(type(e.value) == "number", "dropdown entry " .. i .. " must have a number value")
+      assert(not seen[e.value], "dropdown values must be unique: " .. e.value)
+      seen[e.value] = true
     end
     local c = control("dropdown", category, setting, options, tooltip)
     c.entries = entries

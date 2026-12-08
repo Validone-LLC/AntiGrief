@@ -18,16 +18,19 @@ end
 
 -- Gear scoring for the upgrade and "no value" checks: ns.db.scorer, a number
 -- (the options dropdown stores numbers, like the severity one)
-Rules.SCORER_AUTO, Rules.SCORER_FMB, Rules.SCORER_PAWN, Rules.SCORER_ILVL = 1, 2, 3, 4
-Rules.SCORER_NAME = { "Automatic", "ForeverMyBIS", "Pawn", "Item level only" }
+-- (5 came later: saved settings keep their numbers)
+Rules.SCORER_AUTO, Rules.SCORER_FMB, Rules.SCORER_PAWN, Rules.SCORER_ILVL, Rules.SCORER_FLB = 1, 2, 3, 4, 5
+Rules.SCORER_NAME = { "Automatic", "ForeverMyBIS", "Pawn", "Item level only", "Forever Leveling BiS" }
 
--- The addon that scores gear right now: "fmb", "pawn" or nil (item level).
--- Automatic prefers ForeverMyBIS, then Pawn. A chosen addon that isn't
--- loaded falls back to item level, not to the other addon.
+-- The addon that scores gear right now: "fmb", "flb", "pawn" or nil (item
+-- level). Automatic prefers ForeverMyBIS, then Forever Leveling BiS, then
+-- Pawn. A chosen addon that isn't loaded falls back to item level, not to
+-- another addon.
 function Rules.ActiveScorer()
   local choice = (ns.db and ns.db.scorer) or Rules.SCORER_AUTO
   local auto = (choice == Rules.SCORER_AUTO)
   if (auto or choice == Rules.SCORER_FMB) and Rules.FMBAvailable and Rules.FMBAvailable() then return "fmb" end
+  if (auto or choice == Rules.SCORER_FLB) and Rules.FLBAvailable and Rules.FLBAvailable() then return "flb" end
   if (auto or choice == Rules.SCORER_PAWN) and Rules.PawnAvailable and Rules.PawnAvailable() then return "pawn" end
   return nil
 end
@@ -139,8 +142,8 @@ function Rules.Evaluate(link, who)
     end
   end
 
-  -- 3) Stats/effects that don't suit the class (built-in buckets; ForeverMyBIS
-  -- or Pawn as second opinion)
+  -- 3) Stats/effects that don't suit the class (built-in buckets; the scoring
+  -- addon as second opinion)
   local statFlagged = false
   local useful = D.StatsFor(cls, who.spec) -- hybrids: current spec
   if useful then
@@ -169,6 +172,12 @@ function Rules.Evaluate(link, who)
       add(D.HIGH, ("no value for %s in ForeverMyBIS"):format(
         specName and ("their spec (" .. specName .. ")") or ("any " .. className .. " spec")))
     end
+  elseif not statFlagged and scorer == "flb" then
+    local best, specName = Rules.FLBBestScore(link, who, equipLoc)
+    if best and best <= 0 then
+      add(D.HIGH, ("no value for %s in Forever Leveling BiS"):format(
+        specName and ("their spec (" .. specName .. ")") or ("any " .. className .. " spec")))
+    end
   elseif not statFlagged and scorer == "pawn" then
     local best = Rules.PawnBestScore(link, cls)
     if best and best <= 0 then
@@ -185,6 +194,11 @@ function Rules.Evaluate(link, who)
       local specName
       delta, specName = Rules.FMBUpgradeCheck(link, who, slots)
       tool = "ForeverMyBIS"
+      judgedFor = specName and ("for their spec (" .. specName .. ")") or ("for every " .. className .. " spec")
+    elseif scorer == "flb" then
+      local specName
+      delta, specName = Rules.FLBUpgradeCheck(link, who, slots)
+      tool = "Forever Leveling BiS"
       judgedFor = specName and ("for their spec (" .. specName .. ")") or ("for every " .. className .. " spec")
     elseif scorer == "pawn" then
       delta = Rules.PawnUpgradeCheck(link, who, slots)

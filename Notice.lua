@@ -17,7 +17,7 @@ local GREEN, GREY, GOLD = "|cff40ff40", "|cff999999", "|cffffd100"
 local BODY = GOLD .. "New: choose a gear comparison addon|r\n\n"
   .. "AntiGrief can now use a gear comparison addon to judge whether a Need is really an upgrade "
   .. "for the player rolling.\n\n"
-  .. "Supported: ForeverMyBIS (recommended) and Pawn.\n\n"
+  .. "Supported: ForeverMyBIS (recommended), Forever Leveling BiS and Pawn.\n\n"
   .. "The comparison addon must be installed for AntiGrief to use it. Only you need it, "
   .. "not the players you group with. Without one, AntiGrief falls back to a basic "
   .. "item-level comparison."
@@ -36,9 +36,12 @@ function Notice.StatusText()
     return name .. ": " .. (yes and (GREEN .. "installed|r") or (GREY .. "not installed|r"))
   end
   local active = ns.Rules and ns.Rules.ActiveScorer and ns.Rules.ActiveScorer()
-  local using = (active == "fmb" and "ForeverMyBIS") or (active == "pawn" and "Pawn")
+  local using = (active == "fmb" and "ForeverMyBIS") or (active == "flb" and "Forever Leveling BiS")
+    or (active == "pawn" and "Pawn")
     or "the basic item-level comparison"
-  return mark("ForeverMyBIS", Installed("FMBAvailable")) .. "     " .. mark("Pawn", Installed("PawnAvailable"))
+  return mark("ForeverMyBIS", Installed("FMBAvailable"))
+    .. "\n" .. mark("Forever Leveling BiS", Installed("FLBAvailable"))
+    .. "\n" .. mark("Pawn", Installed("PawnAvailable"))
     .. "\nAntiGrief is using: " .. GOLD .. using .. "|r"
 end
 
@@ -53,7 +56,7 @@ end
 
 local function Create()
   local f = CreateFrame("Frame", FRAME_NAME, UIParent, "BackdropTemplate")
-  f:SetSize(440, 300)
+  f:SetSize(440, 360)
   f:SetPoint("CENTER", UIParent, "CENTER", 0, 120)
   f:SetFrameStrata("DIALOG")
   f:SetClampedToScreen(true)
@@ -123,8 +126,8 @@ function Notice.Show()
   end)
   if not ok then
     if DEFAULT_CHAT_FRAME then
-      DEFAULT_CHAT_FRAME:AddMessage("|cff40c0ffAntiGrief|r: new Gear scoring option. ForeverMyBIS (recommended) "
-        .. "or Pawn must be installed for AntiGrief to use it; otherwise it uses a basic item-level comparison. "
+      DEFAULT_CHAT_FRAME:AddMessage("|cff40c0ffAntiGrief|r: new Gear scoring option. ForeverMyBIS (recommended), "
+        .. "Forever Leveling BiS or Pawn must be installed for AntiGrief to use it; otherwise it uses a basic item-level comparison. "
         .. "See /ag scoring.")
     end
     MarkSeen()
