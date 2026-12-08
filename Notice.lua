@@ -58,6 +58,10 @@ local function Create()
   f:SetFrameStrata("DIALOG")
   f:SetClampedToScreen(true)
   f:EnableMouse(true)
+  f:SetMovable(true)
+  f:RegisterForDrag("LeftButton")
+  f:SetScript("OnDragStart", f.StartMoving)
+  f:SetScript("OnDragStop", f.StopMovingOrSizing)
   if f.SetBackdrop then
     f:SetBackdrop({
       bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",

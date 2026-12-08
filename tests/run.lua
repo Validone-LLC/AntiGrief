@@ -2533,6 +2533,7 @@ test("notice: shown once, 5 s after entering the world, with what's installed", 
   local special = false
   for _, n in ipairs(UISpecialFrames) do if n == "AntiGriefScoringNotice" then special = true end end
   ok(special, "Escape closes it")
+  ok(f.scripts.OnDragStart and f.scripts.OnDragStop, "draggable")
   S.run(rawget(_G, "AntiGriefScoringNoticeOK"), "OnClick")
   ok(not f:IsShown(), "OK closes it")
   eq(ns.db.scoringNoticeSeen, true, "marked seen")
