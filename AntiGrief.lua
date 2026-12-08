@@ -8,6 +8,7 @@ local DEFAULTS = {
   announce = false, dropReport = true, upgradeMargin = 8, scorer = 1, log = {},
   minimapButton = true, minimapAngle = 225,
   ignore = {}, skipFriends = true, tooltip = true, lootBadge = true,
+  scoringNoticeSeen = false, -- the 1.3.0 Gear scoring notice (Notice.lua) was closed
 }
 -- Keys from older versions, removed from the saved settings on load.
 -- `hints` (off by default) was replaced by `dropReport` (on by default);
@@ -1311,6 +1312,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
     -- no-op once made; covers a minimap that didn't exist yet at ADDON_LOADED
     if event == "PLAYER_ENTERING_WORLD" then
       ButtonCall("Init")
+      if ns.Notice then ns.Notice.OnEnteringWorld() end -- one-time Gear scoring notice
       -- a new run starts on entering a different instance
       local instanceType, instanceID
       if GetInstanceInfo then

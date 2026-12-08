@@ -32,7 +32,7 @@ read_globals = {
   "GetSpecialization", "GetSpecializationInfo", "GetSpecializationInfoByID", "GetInspectSpecialization",
   -- UI, chat, sound
   "CreateFrame", "DEFAULT_CHAT_FRAME", "Minimap", "GetMinimapShape", "GetCursorPosition", "GameTooltip", "MenuUtil", "GetChatWindowInfo", "FCF_OpenNewWindow", "FCF_SelectDockFrame", "NUM_CHAT_WINDOWS", "Constants","RaidNotice_AddMessage", "RaidWarningFrame", "ChatTypeInfo",
-  "CLOSE", "UIParent", "IsShiftKeyDown", "ChatFontNormal", "GameFontHighlightSmall",
+  "CLOSE", "OKAY", "UIParent", "IsShiftKeyDown", "ChatFontNormal", "GameFontHighlightSmall",
   "TooltipDataProcessor", "ItemRefTooltip",
   "C_FriendList", "UnitIsInMyGuild", "UnitAffectingCombat", "GetInstanceInfo",
   "PlaySound", "SOUNDKIT", "SendChatMessage", "LE_PARTY_CATEGORY_INSTANCE",

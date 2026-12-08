@@ -109,6 +109,7 @@ end
 
 -- Frame names are globals; clear ours so each fresh stub starts without the button
 rawset(_G, "AntiGriefMinimapButton", nil)
+for _, n in ipairs({ "AntiGriefScoringNotice", "AntiGriefScoringNoticeOK", "AntiGriefScoringNoticeSettings" }) do rawset(_G, n, nil) end
 -- Chat windows are opt-in per test (see chatSystem in run.lua); start without them
 for i = 1, 10 do rawset(_G, "ChatFrame" .. i, nil) end
 for _, k in ipairs({ "GetChatWindowInfo", "NUM_CHAT_WINDOWS", "FCF_OpenNewWindow", "FCF_SelectDockFrame" }) do

@@ -12,7 +12,7 @@ local function path(p) return root .. "/" .. p end
 
 local ADDON = "AntiGrief"
 -- Same order as AntiGrief.toc
-local TOC = { "Data.lua", "Inspect.lua", "Rules.lua", "Pawn.lua", "FMB.lua", "Config.lua", "Minimap.lua", "LogWindow.lua", "LootUI.lua", "AntiGrief.lua" }
+local TOC = { "Data.lua", "Inspect.lua", "Rules.lua", "Pawn.lua", "FMB.lua", "Config.lua", "Notice.lua", "Minimap.lua", "LogWindow.lua", "LootUI.lua", "AntiGrief.lua" }
 -- Config.lua (the options panel) is written separately; while it isn't in
 -- the repo the suite runs without it.
 local OPTIONAL = { ["Config.lua"] = true }
@@ -2505,6 +2505,103 @@ test("minimap: shift-click opens the log window, shift-right-click the settings"
     b.scripts.OnClick(b, "RightButton")
     eq(#S.cfg.opened, 1, "settings")
   end
+end)
+
+-- One-time Gear scoring notice (Notice.lua) -------------------------------------
+
+local function noticeFrame() return rawget(_G, "AntiGriefScoringNotice") end
+local function noticeText(f)
+  local t = {}
+  for _, r in ipairs(f.regions) do if r.text then t[#t + 1] = r.text end end
+  return table.concat(t, "\n")
+end
+
+test("notice: shown once, 5 s after entering the world, with what's installed", function()
+  eq(ns.db.scoringNoticeSeen, false, "not seen on a fresh DB")
+  S.fire("PLAYER_ENTERING_WORLD", true, false)
+  S.advance(4)
+  ok(not (noticeFrame() and noticeFrame():IsShown()), "not during the loading screen")
+  S.advance(1.5)
+  local f = noticeFrame()
+  ok(f and f:IsShown(), "shown")
+  local text = noticeText(f)
+  ok(text:find("Supported: ForeverMyBIS (recommended) and Pawn.", 1, true), "supported tools, FMB recommended")
+  ok(text:find("must be installed for AntiGrief to use it", 1, true), "must be installed")
+  ok(text:find("basic item-level comparison", 1, true), "fallback named")
+  ok(text:find("ForeverMyBIS: |cff999999not installed", 1, true), "FMB not installed")
+  ok(text:find("AntiGrief is using: |cffffd100the basic item-level comparison", 1, true), "using item level")
+  local special = false
+  for _, n in ipairs(UISpecialFrames) do if n == "AntiGriefScoringNotice" then special = true end end
+  ok(special, "Escape closes it")
+  S.run(rawget(_G, "AntiGriefScoringNoticeOK"), "OnClick")
+  ok(not f:IsShown(), "OK closes it")
+  eq(ns.db.scoringNoticeSeen, true, "marked seen")
+  S.fire("PLAYER_ENTERING_WORLD", false, false)
+  S.advance(10)
+  ok(not f:IsShown(), "not again this session")
+end)
+
+test("notice: status names the installed addon in use", function()
+  fakeFMB({})
+  S.fire("PLAYER_ENTERING_WORLD", true, false)
+  S.advance(6)
+  local text = noticeText(noticeFrame())
+  ok(text:find("ForeverMyBIS: |cff40ff40installed", 1, true), "FMB installed")
+  ok(text:find("Pawn: |cff999999not installed", 1, true), "Pawn not installed")
+  ok(text:find("AntiGrief is using: |cffffd100ForeverMyBIS", 1, true), "using FMB")
+end)
+
+test("notice: waits for combat to end", function()
+  S.combat = true
+  S.fire("PLAYER_ENTERING_WORLD", true, false)
+  S.advance(12)
+  ok(not (noticeFrame() and noticeFrame():IsShown()), "held in combat")
+  S.combat = false
+  S.advance(6)
+  ok(noticeFrame():IsShown(), "shown after the fight")
+end)
+
+test("notice: Escape marks it seen; a reload before it's closed shows it again; seen never shows", function()
+  S.fire("PLAYER_ENTERING_WORLD", true, false)
+  S.advance(6)
+  local f = noticeFrame()
+  f:Hide(); S.run(f, "OnHide") -- what Escape does
+  eq(ns.db.scoringNoticeSeen, true, "Escape counts as seen")
+  local function session(db)
+    S = assert(loadfile(path("tests/wowstub.lua")))()
+    AntiGriefDB = db
+    loadAddon()
+    S.fire("ADDON_LOADED", ADDON)
+    S.fire("PLAYER_ENTERING_WORLD", false, true)
+    S.advance(6)
+    local nf = noticeFrame()
+    return nf and nf:IsShown()
+  end
+  ok(session({ scoringNoticeSeen = true }) ~= true, "seen: never again")
+  ok(session({ scoringNoticeSeen = false }), "not closed yet: shown again after a reload")
+end)
+
+test("notice: Open settings closes it and opens the options page", function()
+  S.fire("PLAYER_ENTERING_WORLD", true, false)
+  S.advance(6)
+  local opened = 0
+  local cfg = ns.Config
+  ns.Config = { Open = function() opened = opened + 1 end }
+  S.run(rawget(_G, "AntiGriefScoringNoticeSettings"), "OnClick")
+  ns.Config = cfg
+  eq(opened, 1, "options opened")
+  ok(not noticeFrame():IsShown(), "closed")
+  eq(ns.db.scoringNoticeSeen, true, "seen")
+end)
+
+test("notice: if the window can't be built, it says it in chat once", function()
+  local cf = CreateFrame
+  S.fire("PLAYER_ENTERING_WORLD", true, false)
+  CreateFrame = function() error("no frames") end
+  S.advance(6)
+  CreateFrame = cf
+  eq(S.chatCount("new Gear scoring option. ForeverMyBIS (recommended) or Pawn must be installed"), 1, "chat line")
+  eq(ns.db.scoringNoticeSeen, true, "not repeated")
 end)
 
 test("feedback: our own window shows the Discord link selected and read-only; Escape/Enter/Close hide it", function()
