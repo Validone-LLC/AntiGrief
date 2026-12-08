@@ -200,6 +200,7 @@ C_ChatInfo = {
   InChatMessagingLockdown = function() return S.chatLockdown end,
 }
 ForeverMyBis = nil -- optional addon; tests install a fake
+PawnIsInitialized = nil
 LE_PARTY_CATEGORY_HOME = 1
 LE_PARTY_CATEGORY_INSTANCE = 2
 SlashCmdList = {}

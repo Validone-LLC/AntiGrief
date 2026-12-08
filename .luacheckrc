@@ -45,6 +45,8 @@ read_globals = {
   "LOCALIZED_CLASS_NAMES_MALE", "INVSLOT_RANGED",
   -- options panel (Config.lua): Settings API
   "Settings", "MinimalSliderWithSteppersMixin",
+  -- optional Pawn API
+  "PawnGetItemData", "PawnGetSingleValueFromItem", "PawnGetAllScalesEx", "PawnIsInitialized",
   -- optional ForeverMyBIS addon (one global table)
   "ForeverMyBis",
 }

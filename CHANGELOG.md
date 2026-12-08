@@ -1,13 +1,13 @@
 # Changelog
 
-## 1.3.0 (2026-12-04)
+## 1.3.0 (2026-12-08)
 
 For WoW: Forever 1.60.1. Existing settings and logs carry over.
 
-- The upgrade check now uses [ForeverMyBIS](https://www.curseforge.com/projects/1785363) instead of Pawn. With ForeverMyBIS installed, a Need is checked against the roller's class, their spec when the game reports it, and their level. If ForeverMyBIS scores the item below what they're wearing in that slot for every spec they could be, it's flagged: Medium, or High when it's 20% or more below. Without ForeverMyBIS, the item-level comparison still applies.
-- An item worth nothing to any of the roller's specs in ForeverMyBIS is flagged High. Items with only armor or weapon damage, trinkets and relics are never flagged this way.
-- Items within half a point of what the roller wears count as even, not as "not an upgrade".
-- Pawn is no longer used. The "Use Pawn scoring" option is replaced by "Use ForeverMyBIS scoring" (on by default), and `/ag pawn` by `/ag fmb`.
+- The upgrade check can now use [ForeverMyBIS](https://www.curseforge.com/projects/1785363). With ForeverMyBIS installed, a Need is checked against the roller's class, their spec when the game reports it, and their level. If ForeverMyBIS scores the item below what they're wearing in that slot for every spec they could be, it's flagged: Medium, or High when it's 20% or more below.
+- With ForeverMyBIS, an item worth nothing to any of the roller's specs is flagged High. Items with only armor or weapon damage, trinkets and relics are never flagged this way. Items within half a point of what the roller wears count as even, not as "not an upgrade".
+- New **Gear scoring** option to choose what judges upgrades: Automatic, ForeverMyBIS, Pawn or Item level only. Automatic, the default, uses ForeverMyBIS if it's installed, then Pawn, then item level. If the addon you choose isn't installed, item level is used. Also `/ag scoring auto | fmb | pawn | ilvl`, and `/ag status` shows which one is in use.
+- Pawn scoring works as before. The "Use Pawn scoring" option is replaced by Gear scoring, and `/ag pawn` by `/ag scoring pawn`. If you had turned Pawn scoring off, Gear scoring starts at Item level only.
 
 ## 1.2.1 (2026-12-04)
 

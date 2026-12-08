@@ -23,7 +23,7 @@ There are honest reasons to Need an item that looks wrong: an off-spec set, a fr
 1. Download the zip and extract it into `World of Warcraft\_forever_\Interface\AddOns\`, so that the folder `AddOns\AntiGrief\` contains `AntiGrief.toc`.
 2. Restart the game or type `/reload`.
 
-[ForeverMyBIS](https://www.curseforge.com/projects/1785363) is optional. If it's installed, AntiGrief judges upgrades by ForeverMyBIS's score for the roller's class, spec and level instead of by item level.
+[ForeverMyBIS](https://www.curseforge.com/projects/1785363) and [Pawn](https://www.curseforge.com/wow/addons/pawn) are optional. With either one installed, AntiGrief judges upgrades by its score instead of by item level: ForeverMyBIS scores for the roller's class, spec and level, Pawn by its scales for the roller's class. The **Gear scoring** option picks which one to use. Automatic, the default, uses ForeverMyBIS if it's installed, then Pawn, then item level.
 
 ## Commands
 
@@ -38,7 +38,8 @@ There are honest reasons to Need an item that looks wrong: an off-spec set, a fr
 | `/ag test <shift-click an item>` | Judge an item against your group |
 | `/ag sev 1-3` | Lowest severity that alerts (1 Low, 2 Medium, 3 High) |
 | `/ag ignore <name>` | Never flag this player (again to undo) |
-| `/ag sound`, `screen`, `announce`, `drops`, `fmb`, `minimap`, `tooltip`, `badge`, `friends` | Toggle a setting |
+| `/ag scoring auto`, `fmb`, `pawn` or `ilvl` | Choose what judges upgrades: automatic, ForeverMyBIS, Pawn or item level only |
+| `/ag sound`, `screen`, `announce`, `drops`, `minimap`, `tooltip`, `badge`, `friends` | Toggle a setting |
 | `/ag feedback` | Discord link for feedback and bug reports |
 
 The minimap button opens the log and the settings too. Tip: create a chat tab named **AntiGrief** and all of the addon's messages go there.

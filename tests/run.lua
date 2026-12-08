@@ -12,7 +12,7 @@ local function path(p) return root .. "/" .. p end
 
 local ADDON = "AntiGrief"
 -- Same order as AntiGrief.toc
-local TOC = { "Data.lua", "Inspect.lua", "Rules.lua", "FMB.lua", "Config.lua", "Minimap.lua", "LogWindow.lua", "LootUI.lua", "AntiGrief.lua" }
+local TOC = { "Data.lua", "Inspect.lua", "Rules.lua", "Pawn.lua", "FMB.lua", "Config.lua", "Minimap.lua", "LogWindow.lua", "LootUI.lua", "AntiGrief.lua" }
 -- Config.lua (the options panel) is written separately; while it isn't in
 -- the repo the suite runs without it.
 local OPTIONAL = { ["Config.lua"] = true }
@@ -1123,7 +1123,7 @@ test("fmb: no value for any spec -> High; trinkets exempt; setting off -> unused
   ForeverMyBis.ScoreLink = function() return 0 end
   local _, tsev = evaluate(trinket, { name = "Hun", class = "HUNTER", level = 60 })
   eq(tsev, 0, "an unpriced effect isn't 'no value'")
-  ns.db.useFMB = false
+  ns.db.scorer = ns.Rules.SCORER_ILVL
   local f3 = evaluate(I.leatherChest, { name = "Hun", class = "HUNTER", level = 60 })
   expectNoFinding(f3, 3, "ForeverMyBIS")
 end)
@@ -1165,6 +1165,220 @@ test("fmb: rings - each slot scored with its own key; the weaker ring is the one
   ok(keys.finger1 and keys.finger2, "finger1 and finger2 keys")
   eq(ns.Rules.FMBUpgradeCheck(I.ring55, { class = "MAGE", level = 60, items = { [11] = I.ring70 } }, { 11, 12 }), nil,
     "an empty ring slot -> nil (always an upgrade)")
+end)
+
+-- Pawn (fake Pawn 2.14.1 API) -------------------------------------------------
+
+-- values[itemID][scale] = { Value, UnenchantedValue }
+local function fakePawn(values)
+  local calls = { scales = 0 }
+  C_AddOns.IsAddOnLoaded = function(name) return name == "Pawn" end
+  PawnGetAllScalesEx = function()
+    calls.scales = calls.scales + 1
+    return {
+      { Name = '"Classic":WARRIOR1' }, { Name = '"Classic":WARRIOR2' },
+      { Name = '"Classic":HUNTER1' }, { Name = '"Classic":DEMONHUNTER1' },
+      { Name = "My custom WARRIOR scale" },
+    }
+  end
+  PawnGetItemData = function(link)
+    local id = tonumber(link:match("item:(%d+)"))
+    if not id or (S.items[id] and S.items[id].uncached) then return nil end -- uncached -> nil
+    return { id = id }
+  end
+  PawnGetSingleValueFromItem = function(item, scale)
+    local v = values[item.id] and values[item.id][scale]
+    if not v then return 0, 0 end
+    return v[1], v[2]
+  end
+  return calls
+end
+
+test("pawn: nothing is called before PawnIsInitialized", function()
+  local calls = fakePawn({})
+  PawnIsInitialized = nil
+  eq(ns.Rules.PawnAvailable(), false, "not available")
+  local f = evaluate(I.plateChestBoE, { name = "Bob", class = "WARRIOR", level = 60, items = { [5] = I.plateChest } })
+  eq(calls.scales, 0, "PawnGetAllScalesEx not called")
+  expectNoFinding(f, 2, "Pawn")
+end)
+
+test("pawn: unenchanted values compared; best class scale wins", function()
+  fakePawn({
+    [1011] = { ['"Classic":WARRIOR1'] = { 45, 45 }, ['"Classic":WARRIOR2'] = { 30, 30 } },
+    [1001] = { ['"Classic":WARRIOR1'] = { 50, 40 }, ['"Classic":WARRIOR2'] = { 35, 35 } },
+  })
+  PawnIsInitialized = true
+  local who = { name = "Bob", class = "WARRIOR", level = 60, items = { [5] = I.plateChest } }
+  local delta = ns.Rules.PawnUpgradeCheck(I.plateChestBoE, who, { 5 })
+  ok(delta and math.abs(delta - 0.125) < 1e-9, "delta vs unenchanted 40: " .. tostring(delta))
+  local f, sev = evaluate(I.plateChestBoE, who)
+  eq(sev, 0, "upgrade under WARRIOR1 " .. dump(f))
+end)
+
+test("pawn: worse by 20%+ under every class scale -> High", function()
+  fakePawn({
+    [1011] = { ['"Classic":WARRIOR1'] = { 30, 30 }, ['"Classic":WARRIOR2'] = { 20, 20 } },
+    [1001] = { ['"Classic":WARRIOR1'] = { 40, 40 }, ['"Classic":WARRIOR2'] = { 35, 35 } },
+  })
+  PawnIsInitialized = true
+  local f, sev = evaluate(I.plateChestBoE, { name = "Bob", class = "WARRIOR", level = 60, items = { [5] = I.plateChest } })
+  eq(sev, 3, "maxSev")
+  expectFinding(f, 3, "Pawn scores it 25% below their current Chest")
+end)
+
+test("pawn: HUNTER scales don't include DEMONHUNTER; zero score flags High", function()
+  fakePawn({ [1015] = { ['"Classic":HUNTER1'] = { 0, 0 }, ['"Classic":DEMONHUNTER1'] = { 100, 100 } } })
+  PawnIsInitialized = true
+  eq(ns.Rules.PawnBestScore(I.leatherChest, "HUNTER"), 0, "best hunter score")
+  local f, sev = evaluate(I.leatherChest, { name = "Hun", class = "HUNTER", level = 60 })
+  eq(sev, 3, "maxSev")
+  expectFinding(f, 3, "no value under any Hunter Pawn scale")
+end)
+
+test("pawn: uncached item -> nil score -> item-level fallback", function()
+  fakePawn({})
+  PawnIsInitialized = true
+  eq(ns.Rules.PawnBestScore(I.uncachedPlate, "WARRIOR"), nil, "no score for uncached")
+  eq(ns.Rules.PawnUpgradeCheck(I.clothHelm52, { class = "MAGE", items = { [1] = I.clothHelm63 } }, { 1 }), nil,
+    "no MAGE scales -> nil")
+  local _, sev = evaluate(I.clothHelm52, { name = "Zap", class = "MAGE", level = 60, items = { [1] = I.clothHelm63 } })
+  eq(sev, 2, "item-level Medium still applies")
+end)
+
+test("pawn: 1-19% worse under every class scale -> Medium", function()
+  fakePawn({
+    [1011] = { ['"Classic":WARRIOR1'] = { 36, 36 }, ['"Classic":WARRIOR2'] = { 27, 27 } },
+    [1001] = { ['"Classic":WARRIOR1'] = { 40, 40 }, ['"Classic":WARRIOR2'] = { 30, 30 } },
+  })
+  PawnIsInitialized = true
+  local f, sev = evaluate(I.plateChestBoE, { name = "Bob", class = "WARRIOR", level = 60, items = { [5] = I.plateChest } })
+  eq(sev, 2, "maxSev " .. dump(f))
+  expectFinding(f, 2, "Pawn scores it 10% below their current Chest under every Warrior spec")
+  expectFinding(f, 1, "Bind on Equip") -- BoE note follows the Medium finding
+end)
+
+test("pawn: custom scales without the \"Classic\":CLASSn shape are excluded", function()
+  fakePawn({
+    [1015] = { ['"Classic":WARRIOR1'] = { 0, 0 }, ['"Classic":WARRIOR2'] = { 0, 0 },
+               ["My custom WARRIOR scale"] = { 100, 100 } },
+  })
+  PawnIsInitialized = true
+  eq(ns.Rules.PawnBestScore(I.leatherChest, "WARRIOR"), 0, "custom scale's 100 ignored")
+  local f = evaluate(I.leatherChest, { name = "Bob", class = "WARRIOR", level = 60 })
+  expectFinding(f, 3, "no value under any Warrior Pawn scale")
+end)
+
+-- Gear scoring choice (ns.db.scorer) -----------------------------------------
+
+local function pawnWarrior25Below() -- Pawn: plateChestBoE 25% below plateChest under both warrior scales
+  fakePawn({
+    [1011] = { ['"Classic":WARRIOR1'] = { 30, 30 }, ['"Classic":WARRIOR2'] = { 20, 20 } },
+    [1001] = { ['"Classic":WARRIOR1'] = { 40, 40 }, ['"Classic":WARRIOR2'] = { 35, 35 } },
+  })
+  PawnIsInitialized = true
+end
+
+test("scoring: Automatic uses ForeverMyBIS, then Pawn, then item level", function()
+  eq(ns.db.scorer, ns.Rules.SCORER_AUTO, "default Automatic")
+  eq(ns.Rules.ActiveScorer(), nil, "neither installed: item level")
+  pawnWarrior25Below()
+  eq(ns.Rules.ActiveScorer(), "pawn", "Pawn only")
+  local f, sev = evaluate(I.plateChestBoE, bobChest())
+  eq(sev, 3, "Pawn judged it " .. dump(f))
+  expectFinding(f, 3, "not an upgrade: Pawn scores it 25% below their current Chest under every Warrior spec")
+  fakeFMB(warriorScores({ [1011] = { 50, 50, 50 }, [1001] = { 40, 40, 40 } }))
+  eq(ns.Rules.ActiveScorer(), "fmb", "both: ForeverMyBIS")
+  f, sev = evaluate(I.plateChestBoE, bobChest())
+  eq(sev, 0, "ForeverMyBIS says upgrade, Pawn not asked " .. dump(f))
+end)
+
+test("scoring: a chosen addon is used even when the other is installed", function()
+  pawnWarrior25Below()
+  fakeFMB(warriorScores({ [1011] = { 50, 50, 50 }, [1001] = { 40, 40, 40 } }))
+  ns.db.scorer = ns.Rules.SCORER_PAWN
+  eq(ns.Rules.ActiveScorer(), "pawn", "Pawn chosen")
+  local f, sev = evaluate(I.plateChestBoE, bobChest())
+  eq(sev, 3, "Pawn's verdict " .. dump(f))
+  expectNoFinding(f, 3, "ForeverMyBIS")
+  ns.db.scorer = ns.Rules.SCORER_FMB
+  eq(ns.Rules.ActiveScorer(), "fmb", "ForeverMyBIS chosen")
+  f, sev = evaluate(I.plateChestBoE, bobChest())
+  eq(sev, 0, "ForeverMyBIS's verdict " .. dump(f))
+end)
+
+test("scoring: Item level only ignores both addons", function()
+  pawnWarrior25Below()
+  fakeFMB({ [1006] = { ["mage-arcane"] = 90, ["mage-fire"] = 90, ["mage-frost"] = 90 },
+            [1007] = { ["mage-arcane"] = 10, ["mage-fire"] = 10, ["mage-frost"] = 10 } })
+  local zap = { name = "Zap", class = "MAGE", level = 60, items = { [1] = I.clothHelm63 } }
+  local _, sev = evaluate(I.clothHelm52, zap)
+  eq(sev, 0, "ForeverMyBIS calls the 52 helm an upgrade")
+  ns.db.scorer = ns.Rules.SCORER_ILVL
+  eq(ns.Rules.ActiveScorer(), nil, "no addon")
+  local f
+  f, sev = evaluate(I.clothHelm52, zap)
+  eq(sev, 2, "item-level Medium " .. dump(f))
+  expectFinding(f, 2, "not an upgrade: item level 52")
+  expectNoFinding(f, 2, "ForeverMyBIS"); expectNoFinding(f, 2, "Pawn")
+end)
+
+test("scoring: a chosen addon that isn't loaded falls back to item level, not the other addon", function()
+  fakeFMB({ [1006] = { ["mage-arcane"] = 90, ["mage-fire"] = 90, ["mage-frost"] = 90 },
+            [1007] = { ["mage-arcane"] = 10, ["mage-fire"] = 10, ["mage-frost"] = 10 } })
+  ns.db.scorer = ns.Rules.SCORER_PAWN -- Pawn isn't installed
+  eq(ns.Rules.ActiveScorer(), nil, "item level")
+  local f, sev = evaluate(I.clothHelm52, { name = "Zap", class = "MAGE", level = 60, items = { [1] = I.clothHelm63 } })
+  eq(sev, 2, "item-level Medium " .. dump(f))
+  expectFinding(f, 2, "item level 52")
+end)
+
+test("scoring: /ag scoring sets the choice and reports what's in use", function()
+  local cmd = SlashCmdList.ANTIGRIEF
+  cmd("scoring")
+  eq(S.chatCount("gear scoring: automatic (using item level)"), 1, "no addon installed")
+  fakeFMB({})
+  cmd("scoring pawn")
+  eq(ns.db.scorer, ns.Rules.SCORER_PAWN, "pawn")
+  eq(S.chatCount("gear scoring: Pawn (not loaded, using item level)"), 1, "Pawn missing")
+  cmd("scoring FMB")
+  eq(ns.db.scorer, ns.Rules.SCORER_FMB, "fmb, any case")
+  eq(S.chatCount("gear scoring: ForeverMyBIS"), 1, "in use")
+  cmd("scoring item level")
+  eq(ns.db.scorer, ns.Rules.SCORER_ILVL, "'item level' with a space")
+  eq(S.chatCount("gear scoring: item level only"), 1, "item level")
+  cmd("scoring auto")
+  eq(ns.db.scorer, ns.Rules.SCORER_AUTO, "auto")
+  eq(S.chatCount("gear scoring: automatic (using ForeverMyBIS)"), 1, "auto picks ForeverMyBIS")
+  cmd("scoring gearscore")
+  eq(ns.db.scorer, ns.Rules.SCORER_AUTO, "unknown word changes nothing")
+  eq(S.chatCount("usage: /ag scoring auto | fmb | pawn | ilvl"), 1, "usage")
+  cmd("status")
+  eq(S.chatCount("gear scoring: automatic (using ForeverMyBIS)"), 2, "status line")
+end)
+
+test("saved settings: old scoring switches carry over to the scoring choice", function()
+  local function load(db)
+    S = assert(loadfile(path("tests/wowstub.lua")))()
+    AntiGriefDB = db
+    loadAddon()
+    S.fire("ADDON_LOADED", ADDON)
+    return ns.db
+  end
+  local db = load({ usePawn = false })
+  eq(db.scorer, 4, "1.2.1 Pawn off -> item level only"); eq(db.usePawn, nil, "usePawn removed")
+  db = load({ usePawn = true })
+  eq(db.scorer, 1, "1.2.1 Pawn on -> Automatic")
+  db = load({ useFMB = false })
+  eq(db.scorer, 4, "test build ForeverMyBIS off -> item level only"); eq(db.useFMB, nil, "useFMB removed")
+  db = load({ scorer = 3, usePawn = false })
+  eq(db.scorer, 3, "an existing choice is kept")
+  db = load({ scorer = 9 })
+  eq(db.scorer, 1, "out of range -> Automatic")
+  db = load({ scorer = 2.5 })
+  eq(db.scorer, 1, "fraction -> Automatic")
+  db = load({ scorer = "pawn" })
+  eq(db.scorer, 1, "wrong type -> Automatic")
 end)
 
 -- Slash commands and settings ------------------------------------------------
@@ -1221,7 +1435,7 @@ test("saved settings: all eight spec defaults on a fresh DB", function()
   eq(db.dropReport, true, "dropReport (replaces hints)")
   eq(db.hints, nil, "no hints key")
   eq(db.upgradeMargin, 8, "upgradeMargin")
-  eq(db.useFMB, true, "useFMB")
+  eq(db.scorer, 1, "scorer (Automatic)")
   eq(type(db.log), "table", "log"); eq(#db.log, 0, "log empty")
 end)
 
@@ -1520,11 +1734,11 @@ end)
 test("slash changes call Config.Refresh with the changed key", function()
   local rec = fakeConfig()
   local cmd = SlashCmdList.ANTIGRIEF
-  for _, c in ipairs({ "off", "on", "sev 3", "margin 5", "sound", "screen", "announce", "drops", "hints", "fmb" }) do
+  for _, c in ipairs({ "off", "on", "sev 3", "margin 5", "sound", "screen", "announce", "drops", "hints", "scoring pawn" }) do
     cmd(c)
   end
   eq(table.concat(rec.refresh, ","),
-    "enabled,enabled,minSeverity,upgradeMargin,sound,screen,announce,dropReport,dropReport,useFMB", "keys")
+    "enabled,enabled,minSeverity,upgradeMargin,sound,screen,announce,dropReport,dropReport,scorer", "keys")
   rec.refresh = {}
   for _, c in ipairs({ "sev 9", "margin x", "margin", "status", "scan", "log", "clear", "help", "test nothing" }) do
     cmd(c)
@@ -1554,7 +1768,7 @@ if HAS_CONFIG then
     { "enabled", "checkbox", "boolean" }, { "minSeverity", "dropdown", "number" },
     { "sound", "checkbox", "boolean" }, { "screen", "checkbox", "boolean" },
     { "announce", "checkbox", "boolean" }, { "dropReport", "checkbox", "boolean" },
-    { "upgradeMargin", "slider", "number" }, { "useFMB", "checkbox", "boolean" },
+    { "upgradeMargin", "slider", "number" }, { "scorer", "dropdown", "number" },
     { "skipFriends", "checkbox", "boolean" }, { "tooltip", "checkbox", "boolean" },
     { "lootBadge", "checkbox", "boolean" }, { "minimapButton", "checkbox", "boolean" },
   }
@@ -1582,13 +1796,20 @@ if HAS_CONFIG then
       vars[c.setting.variable] = true
     end
     local sev = settingFor("minSeverity")
-    local dd
-    for _, c in ipairs(S.cfg.controls) do if c.kind == "dropdown" then dd = c end end
+    local dd, scoring
+    for _, c in ipairs(S.cfg.controls) do
+      if c.setting.key == "minSeverity" then dd = c elseif c.setting.key == "scorer" then scoring = c end
+    end
     local choices = dd.options()
     eq(#choices, 3, "severity choices"); eq(choices[1].value, 1, "Low"); eq(choices[3].value, 3, "High")
     eq(sev:GetDefaultValue(), 2, "severity default")
+    choices = scoring.options()
+    eq(#choices, 4, "scoring choices")
+    for i, label in ipairs(ns.Rules.SCORER_NAME) do
+      eq(choices[i].value, i, label .. " value"); eq(choices[i].label, label, "choice " .. i .. " label")
+    end
     local SPEC_DEFAULTS = { enabled = true, minSeverity = 2, sound = true, screen = true, announce = false,
-      dropReport = true, upgradeMargin = 8, useFMB = true, minimapButton = true }
+      dropReport = true, upgradeMargin = 8, scorer = 1, minimapButton = true }
     local n = 0
     for key, want in pairs(SPEC_DEFAULTS) do
       local st = settingFor(key)
@@ -2588,7 +2809,7 @@ test("minimap: /ag minimap and the options checkbox hide and show it", function(
   ok(not b:IsShown(), "hidden"); eq(ns.db.minimapButton, false, "saved")
   SlashCmdList.ANTIGRIEF("minimap")
   ok(b:IsShown(), "shown again")
-  eq(S.chatCount("/ag sound | screen | announce | fmb | minimap | tooltip | badge | friends - toggle"), 0, "help not printed by toggling")
+  eq(S.chatCount("/ag sound | screen | announce | minimap | tooltip | badge | friends - toggle"), 0, "help not printed by toggling")
   -- The slash path must work on its own, without the options page relaying it
   local cfg = ns.Config
   ns.Config = nil
