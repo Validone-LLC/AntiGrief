@@ -32,7 +32,7 @@ read_globals = {
   "GetSpecialization", "GetSpecializationInfo", "GetSpecializationInfoByID", "GetInspectSpecialization",
   -- UI, chat, sound
   "CreateFrame", "DEFAULT_CHAT_FRAME", "Minimap", "GetMinimapShape", "GetCursorPosition", "GameTooltip", "MenuUtil", "GetChatWindowInfo", "FCF_OpenNewWindow", "FCF_SelectDockFrame", "NUM_CHAT_WINDOWS", "Constants","RaidNotice_AddMessage", "RaidWarningFrame", "ChatTypeInfo",
-  "CLOSE", "UIParent", "IsShiftKeyDown", "ChatFontNormal", "GameFontHighlightSmall",
+  "CLOSE", "OKAY", "UIParent", "IsShiftKeyDown", "ChatFontNormal", "GameFontHighlightSmall",
   "TooltipDataProcessor", "ItemRefTooltip",
   "C_FriendList", "UnitIsInMyGuild", "UnitAffectingCombat", "GetInstanceInfo",
   "PlaySound", "SOUNDKIT", "SendChatMessage", "LE_PARTY_CATEGORY_INSTANCE",
@@ -47,6 +47,10 @@ read_globals = {
   "Settings", "MinimalSliderWithSteppersMixin",
   -- optional Pawn API
   "PawnGetItemData", "PawnGetSingleValueFromItem", "PawnGetAllScalesEx", "PawnIsInitialized",
+  -- optional ForeverMyBIS addon (one global table)
+  "ForeverMyBis",
+  -- optional Forever Leveling BiS public API (one global table)
+  "ForeverLevelingBiS_API",
 }
 
 -- The test stub defines fake WoW globals and the runner reassigns some of

@@ -109,6 +109,7 @@ end
 
 -- Frame names are globals; clear ours so each fresh stub starts without the button
 rawset(_G, "AntiGriefMinimapButton", nil)
+for _, n in ipairs({ "AntiGriefScoringNotice", "AntiGriefScoringNoticeOK", "AntiGriefScoringNoticeSettings" }) do rawset(_G, n, nil) end
 -- Chat windows are opt-in per test (see chatSystem in run.lua); start without them
 for i = 1, 10 do rawset(_G, "ChatFrame" .. i, nil) end
 for _, k in ipairs({ "GetChatWindowInfo", "NUM_CHAT_WINDOWS", "FCF_OpenNewWindow", "FCF_SelectDockFrame" }) do
@@ -199,7 +200,9 @@ C_ChatInfo = {
   SendChatMessage = function(msg, channel) S.sent[#S.sent + 1] = { msg = msg, channel = channel } end,
   InChatMessagingLockdown = function() return S.chatLockdown end,
 }
+ForeverMyBis = nil -- optional addon; tests install a fake
 PawnIsInitialized = nil
+ForeverLevelingBiS_API = nil
 LE_PARTY_CATEGORY_HOME = 1
 LE_PARTY_CATEGORY_INSTANCE = 2
 SlashCmdList = {}
@@ -326,6 +329,7 @@ C_TooltipInfo = {
     local d = lookup(link)
     if not d then return nil end
     local lines = { { leftText = d.name } }
+    if d.speed then lines[#lines + 1] = { leftText = "10 - 20 Damage", rightText = ("Speed %.2f"):format(d.speed) } end
     for _, e in ipairs(d.effects or {}) do lines[#lines + 1] = { leftText = "|cff00ff00" .. e .. "|r" } end
     return { lines = lines }
   end,
@@ -524,8 +528,12 @@ Settings = {
     assert(type(options) == "function", "CreateDropdown needs an options function")
     local entries = options()
     assert(type(entries) == "table", "dropdown options must return a table")
-    for i = 1, 3 do
-      assert(entries[i] and entries[i].value == i, "dropdown entry " .. i .. " must have value " .. i)
+    assert(#entries >= 2, "a dropdown needs choices")
+    local seen = {}
+    for i, e in ipairs(entries) do
+      assert(type(e.value) == "number", "dropdown entry " .. i .. " must have a number value")
+      assert(not seen[e.value], "dropdown values must be unique: " .. e.value)
+      seen[e.value] = true
     end
     local c = control("dropdown", category, setting, options, tooltip)
     c.entries = entries

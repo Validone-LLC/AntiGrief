@@ -62,8 +62,16 @@ local CONTROLS = {
   { key = "upgradeMargin", kind = SLIDER, default = 8, label = "Upgrade margin (item levels)",
     min = 0, max = 30, step = 1,
     tooltip = "How many item levels below someone's current gear a drop can be before their Need is flagged as not an upgrade." },
-  { key = "usePawn", kind = CHECKBOX, default = true, label = "Use Pawn scoring",
-    tooltip = "If the Pawn addon is installed, use its scores instead of item level to judge upgrades." },
+  { key = "scorer", kind = DROPDOWN, default = 1, label = "Gear scoring",
+    tooltip = "What decides whether a Need is an upgrade for the roller, and whether an item is worth anything to their class.",
+    choices = {
+      -- values are saved: Forever Leveling BiS came later, so it's 5
+      { 1, "Automatic",       "ForeverMyBIS if it's installed, otherwise Forever Leveling BiS, otherwise Pawn, otherwise item level." },
+      { 2, "ForeverMyBIS",    "Score by ForeverMyBIS for the roller's class, spec and level. Without the addon, item level is used." },
+      { 5, "Forever Leveling BiS", "Score by Forever Leveling BiS's stat weights for the roller's class, spec and level. Without the addon, item level is used." },
+      { 3, "Pawn",            "Score by Pawn's scales for the roller's class. Without the addon, item level is used." },
+      { 4, "Item level only", "Compare item levels against the upgrade margin. No scoring addon is used." },
+    } },
   { key = "skipFriends", kind = CHECKBOX, default = true, label = "Don't flag friends or guildmates",
     tooltip = "Never warn about Need rolls from your character friends or members of your guild. Use /ag ignore <name> for anyone else." },
   { key = "tooltip", kind = CHECKBOX, default = true, label = "Item tooltip lines",

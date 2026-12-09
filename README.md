@@ -23,7 +23,9 @@ There are honest reasons to Need an item that looks wrong: an off-spec set, a fr
 1. Download the zip and extract it into `World of Warcraft\_forever_\Interface\AddOns\`, so that the folder `AddOns\AntiGrief\` contains `AntiGrief.toc`.
 2. Restart the game or type `/reload`.
 
-[Pawn](https://www.curseforge.com/wow/addons/pawn) is optional. If it's installed, AntiGrief uses Pawn's scales for the upgrade check instead of item level.
+[ForeverMyBIS](https://www.curseforge.com/projects/1785363), [Forever Leveling BiS](https://www.curseforge.com/wow/addons/forever-leveling-bis) and [Pawn](https://www.curseforge.com/wow/addons/pawn) are optional. With one installed, AntiGrief judges upgrades by its score instead of by item level: ForeverMyBIS scores for the roller's class, spec and level; Forever Leveling BiS by its stat weights for the roller's class, spec and level; Pawn by its scales for the roller's class. The **Gear scoring** option picks which one to use. Automatic, the default, uses ForeverMyBIS if it's installed, then Forever Leveling BiS, then Pawn, then item level.
+
+Forever Leveling BiS only scores items for your own character, so AntiGrief takes its stat weights for the roller and adds up the item's stats, weapon DPS and speed itself. The result is close to its tooltip score but not identical: hit caps, set bonuses, item effects and racial bonuses aren't counted.
 
 ## Commands
 
@@ -38,7 +40,8 @@ There are honest reasons to Need an item that looks wrong: an off-spec set, a fr
 | `/ag test <shift-click an item>` | Judge an item against your group |
 | `/ag sev 1-3` | Lowest severity that alerts (1 Low, 2 Medium, 3 High) |
 | `/ag ignore <name>` | Never flag this player (again to undo) |
-| `/ag sound`, `screen`, `announce`, `drops`, `pawn`, `minimap`, `tooltip`, `badge`, `friends` | Toggle a setting |
+| `/ag scoring auto`, `fmb`, `flb`, `pawn` or `ilvl` | Choose what judges upgrades: automatic, ForeverMyBIS, Forever Leveling BiS, Pawn or item level only |
+| `/ag sound`, `screen`, `announce`, `drops`, `minimap`, `tooltip`, `badge`, `friends` | Toggle a setting |
 | `/ag feedback` | Discord link for feedback and bug reports |
 
 The minimap button opens the log and the settings too. Tip: create a chat tab named **AntiGrief** and all of the addon's messages go there.

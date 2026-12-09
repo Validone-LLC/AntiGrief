@@ -1,0 +1,155 @@
+-- AntiGrief: optional ForeverMyBIS scoring. Does nothing unless ForeverMyBIS
+-- (folder ForeverMyBis, one global table ForeverMyBis) is loaded.
+--
+-- Uses FMB's own ScoreLink(link, slotKey, specId): the score its Loadouts and
+-- tooltips rank items by, bare (enchants never count). FMB scores for the
+-- player at the player's level, so each call here sets two of FMB's state
+-- fields and puts them back afterwards:
+--   state.scoreLevel = the roller's level (60 and up: the level 60 weights)
+--   state.browsing   = true, so Hit and Defense count at the list's rate
+--                      instead of against *your* character's Hit, Defense
+--                      and worn gear (ns.HitRule / ns.DefenseRule return nil)
+-- Verified against ForeverMyBIS 0.2.58 (Score.lua).
+
+local _, ns = ...
+local Rules = ns.Rules
+
+local function FMB()
+  local f = ForeverMyBis
+  if type(f) ~= "table" or type(f.ScoreLink) ~= "function" or type(f.state) ~= "table"
+      or type(f.classes) ~= "table" or type(f.specs) ~= "table" then
+    return nil
+  end
+  return f
+end
+
+local function Available() return FMB() ~= nil end
+Rules.FMBAvailable = Available
+
+-- Our inventory slot -> FMB's slot key (it picks main-hand, off-hand or
+-- ranged weapon DPS weights by this)
+local SLOT_KEY = {
+  [1] = "head", [2] = "neck", [3] = "shoulder", [5] = "chest", [6] = "waist", [7] = "legs",
+  [8] = "feet", [9] = "wrist", [10] = "hands", [11] = "finger1", [12] = "finger2",
+  [13] = "trinket1", [14] = "trinket2", [15] = "back", [16] = "mainHand", [17] = "offHand",
+  [18] = "ranged",
+}
+
+-- Blizzard spec ID -> talent tree (1-3), FMB's treeSpecs order. Forever may
+-- report no spec (nil); then every spec of the class counts.
+local SPEC_TREE = {
+  [71] = 1, [72] = 2, [73] = 3,         -- Warrior: Arms, Fury, Protection
+  [65] = 1, [66] = 2, [70] = 3,         -- Paladin: Holy, Protection, Retribution
+  [253] = 1, [254] = 2, [255] = 3,      -- Hunter
+  [259] = 1, [260] = 2, [261] = 3,      -- Rogue
+  [256] = 1, [257] = 2, [258] = 3,      -- Priest: Discipline, Holy, Shadow
+  [262] = 1, [263] = 2, [264] = 3,      -- Shaman
+  [62] = 1, [63] = 2, [64] = 3,         -- Mage
+  [265] = 1, [266] = 2, [267] = 3,      -- Warlock
+  [102] = 1, [103] = 2, [104] = 2, [105] = 3, -- Druid: Balance, Feral (cat and bear), Restoration
+}
+
+-- FMB spec keys ("warrior-arms") to judge a roller by: their own spec when
+-- known, else all of the class's
+local function SpecsFor(f, classToken, specID)
+  if type(classToken) ~= "string" then return {} end
+  local cls = f.classes[classToken:lower()]
+  local list = cls and cls.treeSpecs
+  if type(list) ~= "table" then return {} end
+  local tree = SPEC_TREE[specID]
+  if tree and list[tree] then return { list[tree] } end
+  return list
+end
+Rules.FMBSpecsFor = function(classToken, specID)
+  local f = FMB()
+  return f and SpecsFor(f, classToken, specID) or {}
+end
+
+-- One score (nil = can't tell: item not loaded, no weights, error)
+local function Score(f, link, slot, spec, level)
+  local slotKey = SLOT_KEY[slot]
+  if not (link and slotKey and spec) then return nil end
+  local st = f.state
+  local oldLevel, oldBrowsing = st.scoreLevel, st.browsing
+  local maxLevel = (type(f.meta) == "table" and tonumber(f.meta.maxLevel)) or 60
+  level = tonumber(level) or 0
+  st.scoreLevel = (level >= maxLevel or level <= 0) and maxLevel or level
+  st.browsing = true
+  local ok, v = pcall(f.ScoreLink, link, slotKey, spec)
+  st.scoreLevel, st.browsing = oldLevel, oldBrowsing
+  if ok and type(v) == "number" then return v end
+  return nil
+end
+
+local function SpecName(f, spec)
+  local s = f.specs[spec]
+  return type(s) == "table" and s.name or spec
+end
+
+-- Best score of an item across the roller's spec(s) (nil = can't tell), and
+-- the spec's name when only one was judged.
+-- Trinkets and relics return nil: FMB scores an effect it can't price
+-- (most on-use trinkets) as 0, which isn't "no value".
+-- Items with nothing but armor or weapon damage also return nil: those
+-- score 0 for a caster, yet a plain robe or staff is a normal levelling
+-- piece, not a misfit.
+local NO_VALUE_SKIP = { INVTYPE_TRINKET = true, INVTYPE_RELIC = true }
+local BASE_STATS = { armor = true, bonusArmor = true, dps = true, speed = true, speed2 = true, twoHand = true,
+  weaponDamage = true, wmSword = true, wmAxe = true }
+
+local function HasRealStats(f, link)
+  if type(f.LinkStats) ~= "function" then return false end
+  local ok, stats = pcall(f.LinkStats, link)
+  if not ok or type(stats) ~= "table" then return false end
+  for k, v in pairs(stats) do
+    if not BASE_STATS[k] and type(v) == "number" and v ~= 0 then return true end
+  end
+  return false
+end
+
+function Rules.FMBBestScore(link, who, equipLoc)
+  local f = FMB()
+  if not f or not who or NO_VALUE_SKIP[equipLoc] then return nil end
+  local slots = ns.Data.SLOTS_FOR[equipLoc]
+  if not slots or not HasRealStats(f, link) then return nil end
+  local specs = SpecsFor(f, who.class, who.spec)
+  local best
+  for _, spec in ipairs(specs) do
+    local v = Score(f, link, slots[1], spec, who.level)
+    if v and (not best or v > best) then best = v end
+  end
+  if best == nil then return nil end
+  return best, (#specs == 1) and SpecName(f, specs[1]) or nil
+end
+
+local NOISE = 0.5 -- FMB's own upgrade bar is "more than max(0.5, 1%) over"
+
+-- Relative change vs what they wear, the most favourable spec and slot
+-- winning: < 0 = worse for every spec they could be. Returns delta and, when
+-- one spec was judged, its name. nil = can't tell (no FMB, nothing scored,
+-- empty slot); the caller then falls back to the item-level check, which
+-- also treats an empty slot as an upgrade.
+function Rules.FMBUpgradeCheck(link, who, slots)
+  local f = FMB()
+  if not f or not who or not who.items or not slots then return nil end
+  for _, slot in ipairs(slots) do
+    if not who.items[slot] then return nil end -- empty slot: always an upgrade
+  end
+  local specs = SpecsFor(f, who.class, who.spec)
+  local bestDelta
+  for _, spec in ipairs(specs) do
+    for _, slot in ipairs(slots) do
+      local new = Score(f, link, slot, spec, who.level)
+      local old = Score(f, who.items[slot], slot, spec, who.level)
+      if new and old then
+        -- within NOISE points of what they wear counts as even, not worse
+        -- (tiny scores would otherwise give big percentages)
+        local delta = (new >= old - NOISE) and math.max(0, (new - old) / math.max(old, 1))
+          or (new - old) / math.max(old, 1)
+        if not bestDelta or delta > bestDelta then bestDelta = delta end
+      end
+    end
+  end
+  if not bestDelta then return nil end
+  return bestDelta, (#specs == 1) and SpecName(f, specs[1]) or nil
+end

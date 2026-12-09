@@ -5,13 +5,15 @@ local D, Inspect, Rules = ns.Data, ns.Inspect, ns.Rules
 
 local DEFAULTS = {
   enabled = true, minSeverity = 2, sound = true, screen = true,
-  announce = false, dropReport = true, upgradeMargin = 8, usePawn = true, log = {},
+  announce = false, dropReport = true, upgradeMargin = 8, scorer = 1, log = {},
   minimapButton = true, minimapAngle = 225,
   ignore = {}, skipFriends = true, tooltip = true, lootBadge = true,
+  scoringNoticeSeen = false, -- the 1.3.0 Gear scoring notice (Notice.lua) was closed
 }
 -- Keys from older versions, removed from the saved settings on load.
--- `hints` (off by default) was replaced by `dropReport` (on by default).
-local RETIRED_KEYS = { "hints" }
+-- `hints` (off by default) was replaced by `dropReport` (on by default);
+-- `usePawn` (1.2.1) by `scorer` (1.3.0: ForeverMyBIS, Pawn or item level).
+local RETIRED_KEYS = { "hints", "usePawn", "useFMB" }
 
 local DEDUPE_WINDOW = 60  -- seconds; select line and result line alert once
 local LOG_MAX       = 50
@@ -845,6 +847,28 @@ local function Toggle(key, label)
   Changed(key)
 end
 
+-- /ag scoring <word> -> ns.db.scorer
+local SCORING_WORDS = {
+  auto = Rules.SCORER_AUTO, automatic = Rules.SCORER_AUTO,
+  fmb = Rules.SCORER_FMB, forevermybis = Rules.SCORER_FMB, mybis = Rules.SCORER_FMB,
+  flb = Rules.SCORER_FLB, flbis = Rules.SCORER_FLB, levelingbis = Rules.SCORER_FLB,
+  foreverlevelingbis = Rules.SCORER_FLB,
+  pawn = Rules.SCORER_PAWN,
+  ilvl = Rules.SCORER_ILVL, ilevel = Rules.SCORER_ILVL, itemlevel = Rules.SCORER_ILVL,
+}
+
+-- "Automatic (using ForeverMyBIS)", "Pawn", "Pawn (not loaded, using item level)"
+local function ScoringStatus()
+  local choice = ns.db.scorer
+  local active = Rules.ActiveScorer()
+  local using = (active == "fmb" and "ForeverMyBIS") or (active == "flb" and "Forever Leveling BiS")
+    or (active == "pawn" and "Pawn") or "item level"
+  if choice == Rules.SCORER_ILVL then return "item level only" end
+  if choice == Rules.SCORER_AUTO then return "automatic (using " .. using .. ")" end
+  local name = Rules.SCORER_NAME[choice] or "?"
+  return active and name or (name .. " (not loaded, using item level)")
+end
+
 local HELP = {
   "/ag status - settings and scan progress",
   "/ag config - open the options panel",
@@ -855,7 +879,8 @@ local HELP = {
   "/ag sev 1-3 - alert threshold (1 Low, 2 Medium, 3 High)",
   "/ag margin 0-30 - item-level gap for the upgrade check",
   "/ag drops - toggle the fit report on new drops (alias: hints)",
-  "/ag sound | screen | announce | pawn | minimap | tooltip | badge | friends - toggle",
+  "/ag scoring auto | fmb | flb | pawn | ilvl - what judges upgrades: ForeverMyBIS, Forever Leveling BiS, Pawn or item level",
+  "/ag sound | screen | announce | minimap | tooltip | badge | friends - toggle",
   "/ag ignore <name> - never flag this player (again to undo); /ag ignore lists them",
   "/ag log - open the log window (filters, per-player totals)",
   "/ag history | clear - full history in an AG Logs chat tab, or clear the log",
@@ -1105,12 +1130,12 @@ SlashCmdList.ANTIGRIEF = function(input)
 
   elseif cmd == "status" then
     local scanned, total, queued = Inspect.Status()
-    local pawn = Rules.PawnAvailable and Rules.PawnAvailable()
     Print(("%s | alerts at %s+ | scanned %d/%d, %d queued"):format(
       OnOff(ns.db.enabled), D.SEV_NAME[ns.db.minSeverity] or "?", scanned, total, queued))
-    Line(("sound %s, banner %s, announce %s, drop report %s, Pawn %s%s, margin %s"):format(
+    Line(("sound %s, banner %s, announce %s, drop report %s, margin %s"):format(
       OnOff(ns.db.sound), OnOff(ns.db.screen), OnOff(ns.db.announce), OnOff(ns.db.dropReport),
-      OnOff(ns.db.usePawn), pawn and "" or " (not loaded)", tostring(ns.db.upgradeMargin)))
+      tostring(ns.db.upgradeMargin)))
+    Line("gear scoring: " .. ScoringStatus())
     Line(("tooltip lines %s, roll-window badge %s, skip friends/guild %s"):format(
       OnOff(ns.db.tooltip), OnOff(ns.db.lootBadge), OnOff(ns.db.skipFriends)))
     local _, ownTab = OutputFrame()
@@ -1173,7 +1198,16 @@ SlashCmdList.ANTIGRIEF = function(input)
   elseif cmd == "screen" then Toggle("screen", "Banner")
   elseif cmd == "announce" then Toggle("announce", "Group announce")
   elseif cmd == "drops" or cmd == "hints" then Toggle("dropReport", "Drop report")
-  elseif cmd == "pawn" then Toggle("usePawn", "Pawn scoring")
+  elseif cmd == "scoring" or cmd == "scorer" then
+    local choice = SCORING_WORDS[rest:lower():gsub("%s+", "")]
+    if choice then
+      ns.db.scorer = choice
+      Changed("scorer")
+    elseif rest ~= "" then
+      Print("usage: /ag scoring auto | fmb | flb | pawn | ilvl")
+      return
+    end
+    Print("gear scoring: " .. ScoringStatus())
   elseif cmd == "minimap" then Toggle("minimapButton", "Minimap button")
   elseif cmd == "tooltip" then Toggle("tooltip", "Item tooltip lines")
   elseif cmd == "badge" then Toggle("lootBadge", "Roll-window badge")
@@ -1230,12 +1264,16 @@ end
 local function LoadSettings()
   if type(AntiGriefDB) ~= "table" then AntiGriefDB = {} end
   local db = AntiGriefDB
+  -- 1.2.1's Pawn switch (or a 1.3.0 test build's ForeverMyBIS switch)
+  -- turned off: keep judging by item level
+  if db.scorer == nil and (db.usePawn == false or db.useFMB == false) then db.scorer = Rules.SCORER_ILVL end
   for k, v in pairs(DEFAULTS) do
     -- fill missing keys; replace only values of the wrong type (corrupt)
     if type(db[k]) ~= type(v) then db[k] = (type(v) == "table") and {} or v end
   end
   for _, k in ipairs(RETIRED_KEYS) do db[k] = nil end
   if not D.SEV_NAME[db.minSeverity] then db.minSeverity = DEFAULTS.minSeverity end
+  if not Rules.SCORER_NAME[db.scorer] then db.scorer = DEFAULTS.scorer end
   if db.upgradeMargin < MARGIN_MIN or db.upgradeMargin ~= db.upgradeMargin then
     db.upgradeMargin = DEFAULTS.upgradeMargin -- corrupt
   elseif db.upgradeMargin > MARGIN_MAX then
@@ -1277,6 +1315,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
     -- no-op once made; covers a minimap that didn't exist yet at ADDON_LOADED
     if event == "PLAYER_ENTERING_WORLD" then
       ButtonCall("Init")
+      if ns.Notice then ns.Notice.OnEnteringWorld() end -- one-time Gear scoring notice
       -- a new run starts on entering a different instance
       local instanceType, instanceID
       if GetInstanceInfo then
