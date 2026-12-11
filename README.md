@@ -83,6 +83,10 @@ Loot messages are read with the game's own strings, so Need detection works in e
 
 Bug reports and ideas are welcome on Discord: <https://discord.gg/3GSsbDWWbM> (or type `/ag feedback` in game).
 
+## Support
+
+If AntiGrief saves your loot, you can support its development on [Ko-fi](https://ko-fi.com/validone). It's entirely optional, and every feature stays free.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
