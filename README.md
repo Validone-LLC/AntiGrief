@@ -20,10 +20,27 @@ There are honest reasons to Need an item that looks wrong: an off-spec set, a fr
 
 ## Install
 
-1. Download the zip and extract it into `World of Warcraft\_forever_\Interface\AddOns\`, so that the folder `AddOns\AntiGrief\` contains `AntiGrief.toc`.
-2. Restart the game or type `/reload`.
+Install it with the CurseForge app, or by hand:
 
-[ForeverMyBIS](https://www.curseforge.com/projects/1785363), [Forever Leveling BiS](https://www.curseforge.com/wow/addons/forever-leveling-bis) and [Pawn](https://www.curseforge.com/wow/addons/pawn) are optional. With one installed, AntiGrief judges upgrades by its score instead of by item level: ForeverMyBIS scores for the roller's class, spec and level; Forever Leveling BiS by its stat weights for the roller's class, spec and level; Pawn by its scales for the roller's class. The **Gear scoring** option picks which one to use. Automatic, the default, uses ForeverMyBIS if it's installed, then Forever Leveling BiS, then Pawn, then item level.
+1. Download the zip and extract it into `World of Warcraft\_forever_\Interface\AddOns\`, so that the folder `AddOns\AntiGrief\` contains `AntiGrief.toc`.
+2. Restart the game. A `/reload` doesn't pick up a newly added addon.
+
+## Gear scoring
+
+To decide whether a Need is an upgrade for the player rolling, AntiGrief can use a gear comparison addon. You need it installed, not the players you group with.
+
+| Choice | How it judges |
+| --- | --- |
+| [ForeverMyBIS](https://www.curseforge.com/projects/1785363) (recommended) | Its score for the roller's class, spec and level |
+| [Forever Leveling BiS](https://www.curseforge.com/wow/addons/forever-leveling-bis) | Its stat weights for the roller's class, spec and level |
+| [Pawn](https://www.curseforge.com/wow/addons/pawn) | Its scales for the roller's class |
+| Item level only | Item level against the **Upgrade margin** (default 8) |
+
+The **Gear scoring** option picks one. Automatic, the default, uses ForeverMyBIS if it's installed, then Forever Leveling BiS, then Pawn, then item level. If the addon you pick isn't installed, item level is used.
+
+With ForeverMyBIS or Forever Leveling BiS, the roller's spec is used when the game reports it; otherwise every spec of their class is tried, and the item only counts as worse if it's worse for all of them. Pawn always tries every scale for the class. An item worth nothing to any of them is flagged too. With ForeverMyBIS and Forever Leveling BiS, trinkets, relics and items with only armor or weapon damage are never flagged this way.
+
+The scoring addon's own settings carry over to other players: for level 60 rollers, the custom stat weights and tank options you set in ForeverMyBIS; at any level, a weight profile you made in Forever Leveling BiS for their spec.
 
 Forever Leveling BiS only scores items for your own character, so AntiGrief takes its stat weights for the roller and adds up the item's stats, weapon DPS and speed itself. The result is close to its tooltip score but not identical: hit caps, set bonuses, item effects and racial bonuses aren't counted.
 
@@ -38,10 +55,14 @@ Forever Leveling BiS only scores items for your own character, so AntiGrief take
 | `/ag on` / `/ag off` | Enable or disable |
 | `/ag log` | Open the log window |
 | `/ag test <shift-click an item>` | Judge an item against your group |
+| `/ag scan` | Re-scan the group's gear |
+| `/ag gear <name>` | Show a group member's scanned gear |
 | `/ag sev 1-3` | Lowest severity that alerts (1 Low, 2 Medium, 3 High) |
-| `/ag ignore <name>` | Never flag this player (again to undo) |
+| `/ag margin 0-30` | Item-level gap for the item-level upgrade check |
+| `/ag ignore <name>` | Never flag this player (again to undo; on its own, lists them) |
 | `/ag scoring auto`, `fmb`, `flb`, `pawn` or `ilvl` | Choose what judges upgrades: automatic, ForeverMyBIS, Forever Leveling BiS, Pawn or item level only |
 | `/ag sound`, `screen`, `announce`, `drops`, `minimap`, `tooltip`, `badge`, `friends` | Toggle a setting |
+| `/ag history` / `/ag clear` | Full history in an **AG Logs** chat tab, or clear the log |
 | `/ag feedback` | Discord link for feedback and bug reports |
 
 The minimap button opens the log and the settings too. Tip: create a chat tab named **AntiGrief** and all of the addon's messages go there.
@@ -49,13 +70,14 @@ The minimap button opens the log and the settings too. Tip: create a chat tab na
 ## Settings worth knowing
 
 - **Minimum severity** (default Medium): lower findings are still logged, just not alerted.
+- **Gear scoring** (default Automatic): what judges upgrades, see [Gear scoring](#gear-scoring).
 - **Play sound** (default on): the raid-warning horn when a flagged player wins the item, and an alarm when they still haven't equipped it. Need rolls themselves make no sound.
 - **Announce to group** (default off): posts a one-line note to party, raid or instance chat, at most one message every 30 seconds.
 - **Don't flag friends or guildmates** (default on).
 
 ## Language support
 
-Loot messages are read with the game's own strings, so Need detection works in every client language. The check of an item's stat and "Equip:" text is English only, and other client languages skip it.
+Loot messages are read with the game's own strings, so Need detection works in every client language. Item stats are read in every client language. Only the check of an item's "Equip:", "Use:" and "Chance on hit:" lines is English, and other client languages skip it. With Forever Leveling BiS, percentage hit and crit on "Equip:" lines are also only read on English clients.
 
 ## Feedback
 

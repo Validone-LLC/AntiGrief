@@ -930,7 +930,7 @@ end)
 
 local function scanPaladin(spec)
   -- Ann replaces Bob as party1 (party unit tokens must be contiguous)
-  party({ party1 = { guid = GUID.ann, name = "Ann", class = "PALADIN", level = 60, spec = spec, items = {} } })
+  party({ party1 = { guid = GUID.ann, name = "Ann", class = "PALADIN", level = 60, spec = spec, items = { [1] = I.clothHelm63 } } })
   S.advance(0.5)
   eq(S.notified[1], "party1", "inspected Ann")
   S.fire("INSPECT_READY", GUID.ann)
@@ -2696,6 +2696,142 @@ test("minimap: shift-click opens the log window, shift-right-click the settings"
     b.scripts.OnClick(b, "RightButton")
     eq(#S.cfg.opened, 1, "settings")
   end
+end)
+
+-- 1.3.1: audit and dependency fixes ---------------------------------------------
+
+test("alerts: a Need logged below the threshold still alerts when a later look finds it worse", function()
+  party()
+  S.units.party1.far = true -- Bob can't be scanned yet
+  S.units.party1.items[5] = I.plateChest -- ilvl 66
+  ns.db.upgradeMargin = 5
+  S.fire("CHAT_MSG_LOOT", NEED("Bob", I.leatherChest)) -- Low (lower armor type), held for a scan
+  S.advance(10)
+  eq(#ns.db.log, 1, "logged after the wait"); eq(ns.db.log[1].sev, 1, "as Low")
+  eq(S.chatCount("rolled Need on"), 0, "quiet")
+  S.units.party1.far = false
+  S.advance(9) -- its out-of-range retry comes round
+  eq(S.notified[#S.notified], "party1", "inspected Bob")
+  S.fire("INSPECT_READY", GUID.bob)
+  S.fire("CHAT_MSG_LOOT", ROLLED(40, I.leatherChest, "Bob")) -- the result line, now with gear
+  eq(S.chatCount("rolled Need on"), 1, "alerts now: item level 60 vs their 66")
+  eq(#ns.db.log, 1, "the same entry, updated"); eq(ns.db.log[1].sev, 2, "now Medium")
+  S.fire("CHAT_MSG_LOOT", ROLLED(40, I.leatherChest, "Bob"))
+  eq(S.chatCount("rolled Need on"), 1, "a repeat that isn't worse stays quiet")
+end)
+
+test("announce: links in the reason become plain names, and the message fits in 255 characters", function()
+  party()
+  S.units.party1.items[5] = I.plateChest
+  ns.Inspect.Queue(GUID.bob, true)
+  scanBob()
+  ns.db.announce, ns.db.upgradeMargin = true, 5
+  S.fire("CHAT_MSG_LOOT", NEED("Bob", I.plateChestBoE))
+  eq(#S.sent, 1, "sent")
+  local msg = S.sent[1].msg
+  ok(msg:find("vs their [Breastplate of Might] (item level 66)", 1, true), "plain name: " .. msg)
+  ok(msg:find(I.plateChestBoE, 1, true), "the drop stays a link")
+  eq(select(2, msg:gsub("|H", "")), 1, "one link only")
+  local long = S.AddItem { id = 3201, name = ("Very "):rep(50) .. "Long Breastplate", classID = ARMOR, subclassID = PLATE,
+    subType = "Plate", equipLoc = "INVTYPE_CHEST", ilvl = 66, minLevel = 60, stats = { ITEM_MOD_STRENGTH_SHORT = 20 } }
+  ns.Inspect.cache[GUID.bob].items[5] = long -- as if he wore it at the scan
+  S.advance(31)
+  local worse = S.AddItem { id = 3204, name = "Dented Breastplate", classID = ARMOR, subclassID = PLATE,
+    subType = "Plate", equipLoc = "INVTYPE_CHEST", ilvl = 50, minLevel = 45, stats = { ITEM_MOD_STRENGTH_SHORT = 5 } }
+  S.fire("CHAT_MSG_LOOT", NEED("Bob", worse))
+  local last = S.sent[#S.sent].msg
+  ok(#S.sent == 2, "second announcement sent")
+  ok(#last <= 255, "within the chat limit: " .. #last)
+  ok(last:sub(-3) == "...", "reason cut short: " .. last)
+end)
+
+test("inspect: a read with no gear at all is retried, and believed after 3 tries", function()
+  party()
+  S.units.party1.items = {}
+  S.advance(0.5)
+  S.fire("INSPECT_READY", GUID.bob)
+  eq(ns.Inspect.cache[GUID.bob], nil, "not cached as naked")
+  S.advance(9)
+  eq(#S.notified, 2, "asked again")
+  S.fire("INSPECT_READY", GUID.bob)
+  eq(ns.Inspect.cache[GUID.bob], nil, "second empty read")
+  S.advance(9)
+  S.fire("INSPECT_READY", GUID.bob)
+  ok(ns.Inspect.cache[GUID.bob], "third empty read: really wearing nothing")
+end)
+
+test("inspect: paused while the talent frame shows someone else's talents", function()
+  PlayerSpellsFrame = { IsInspecting = function() return S.talentsInspecting end }
+  S.talentsInspecting = true
+  party()
+  S.advance(5)
+  eq(#S.notified, 0, "no inspect over Blizzard's")
+  S.talentsInspecting = false
+  S.advance(0.5)
+  eq(#S.notified, 1, "inspect once it's done")
+end)
+
+test("pawn: Pawn 2.14's PawnIsReady() is used (PawnIsInitialized is no longer a global)", function()
+  fakePawn({})
+  PawnIsInitialized = nil
+  PawnIsReady = function() return false end
+  eq(ns.Rules.PawnAvailable(), false, "not ready yet")
+  PawnIsReady = function() return true end
+  eq(ns.Rules.PawnAvailable(), true, "ready")
+  PawnIsReady = function() error("boom") end
+  eq(ns.Rules.PawnAvailable(), false, "an error counts as not ready")
+  PawnIsReady = nil
+  PawnIsInitialized = true
+  eq(ns.Rules.PawnAvailable(), true, "older Pawn: the global")
+end)
+
+test("pawn: within half a point is even; trinkets and armor-only items are never 'no value'", function()
+  local function both(v) return { ['"Classic":WARRIOR1'] = { v, v }, ['"Classic":WARRIOR2'] = { v, v } } end
+  fakePawn({ [1011] = both(39.7), [1001] = both(40) })
+  PawnIsInitialized = true
+  local f = evaluate(I.plateChestBoE, bobChest())
+  expectNoFinding(f, 2, "not an upgrade")
+  fakePawn({ [1011] = both(39.4), [1001] = both(40) })
+  f = evaluate(I.plateChestBoE, bobChest())
+  expectFinding(f, 2, "Pawn scores it 2% below")
+  local trinket = S.AddItem { id = 3202, name = "Odd Charm", classID = ARMOR, subclassID = 0, subType = "Miscellaneous",
+    equipLoc = "INVTYPE_TRINKET", ilvl = 60, minLevel = 55, stats = { ITEM_MOD_SPIRIT_SHORT = 4 } }
+  local plain = S.AddItem { id = 3203, name = "Plain Breastplate", classID = ARMOR, subclassID = PLATE,
+    subType = "Plate", equipLoc = "INVTYPE_CHEST", ilvl = 60, minLevel = 55, stats = { RESISTANCE0_NAME = 400 } }
+  fakePawn({}) -- every scale scores 0
+  expectNoFinding(evaluate(trinket, { name = "Bob", class = "WARRIOR", level = 60 }), 3, "no value")
+  expectNoFinding(evaluate(plain, { name = "Bob", class = "WARRIOR", level = 60 }), 3, "no value")
+  expectFinding(evaluate(I.leatherChest, { name = "Hun", class = "HUNTER", level = 60 }), 3, "no value under any Hunter Pawn scale")
+end)
+
+test("fmb 0.2.78: a plain dagger (ohDagger marker) is never 'no value' for a caster", function()
+  local fmb = fakeFMB({ [1002] = { ["mage-arcane"] = 0, ["mage-fire"] = 0, ["mage-frost"] = 0 } })
+  fmb.stats[1002] = { dps = 30, speed = 1.8, ohDagger = 1 }
+  expectNoFinding(evaluate(I.spellDagger, { name = "Zap", class = "MAGE", level = 60 }), 3, "no value")
+end)
+
+test("fmb 0.2.78: bear druids are judged as druid-feral-tank; unknown druids try every FMB spec", function()
+  local fmb = fakeFMB({})
+  fmb.classes.druid = { treeSpecs = { "druid-balance", "druid-feral", "druid-restoration" },
+    specs = { "druid-balance", "druid-feral", "druid-feral-tank", "druid-restoration" } }
+  eq(ns.Rules.FMBSpecsFor("DRUID", 104)[1], "druid-feral-tank", "104 = bear")
+  eq(ns.Rules.FMBSpecsFor("DRUID", 103)[1], "druid-feral", "103 = cat")
+  eq(#ns.Rules.FMBSpecsFor("DRUID", nil), 4, "unknown: all four, tank included")
+  fmb.classes.druid.specs = nil -- an older FMB without the list
+  eq(ns.Rules.FMBSpecsFor("DRUID", 104)[1], "druid-feral", "falls back to the feral tree")
+  eq(#ns.Rules.FMBSpecsFor("DRUID", nil), 3, "the three trees")
+end)
+
+test("notice: hiding the whole UI (Alt+Z) doesn't count as read", function()
+  S.fire("PLAYER_ENTERING_WORLD", true, false)
+  S.advance(6)
+  local f = rawget(_G, "AntiGriefScoringNotice")
+  UIParent:Hide()
+  S.run(f, "OnHide")
+  eq(ns.db.scoringNoticeSeen, false, "not seen")
+  UIParent:Show()
+  S.run(f, "OnHide")
+  eq(ns.db.scoringNoticeSeen, true, "Escape with the UI shown")
 end)
 
 -- One-time Gear scoring notice (Notice.lua) -------------------------------------

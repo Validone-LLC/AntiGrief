@@ -84,6 +84,7 @@ local GAME_STATS = {
   ITEM_MOD_DEFENSE_SKILL_RATING_SHORT = "defrtng", ITEM_MOD_BLOCK_VALUE_SHORT = "block",
   ITEM_MOD_MANA_REGENERATION_SHORT = "manargn", ITEM_MOD_POWER_REGEN0_SHORT = "manargn",
   ITEM_MOD_HEALTH_REGEN_SHORT = "healthrgn",
+  ITEM_MOD_EXTRA_ARMOR_SHORT = "armorbonus", -- bonus armor; RESISTANCE0_NAME (armor) includes it
   ITEM_MOD_DAMAGE_PER_SECOND_SHORT = "dps",
 }
 -- Forever's gear hit, crit, dodge, parry and block are flat percentages,
@@ -136,7 +137,8 @@ end
 
 -- The item's stats under the API's keys, plus its weapon speed; nil while it
 -- isn't loaded. Cached per link once loaded.
-local cache = {}
+local cache, cached = {}, 0
+local CACHE_MAX = 500 -- links; wiped when full (tooltip hovers, every member's gear)
 local function ItemStats(link)
   if cache[link] then return cache[link] end
   local raw = D.GetItemStats and D.GetItemStats(link)
@@ -154,8 +156,10 @@ local function ItemStats(link)
     if p and tonumber(value) and not pct[p[1]] then pct[p[1]] = tonumber(value) / p[2] end
   end
   for k, v in pairs(pct) do stats[k] = v end
+  if stats.armor and stats.armorbonus then stats.armor = math.max(0, stats.armor - stats.armorbonus) end
   local item = { stats = stats, speed = speed }
-  cache[link] = item
+  if cached >= CACHE_MAX then cache, cached = {}, 0 end
+  cache[link], cached = item, cached + 1
   return item
 end
 
@@ -207,7 +211,7 @@ end
 -- (their effects aren't scored here), and so do items with nothing but armor
 -- or weapon damage: a plain robe or staff is a normal levelling piece.
 local NO_VALUE_SKIP = { INVTYPE_TRINKET = true, INVTYPE_RELIC = true }
-local BASE_STATS = { armor = true, dps = true }
+local BASE_STATS = { armor = true, armorbonus = true, dps = true }
 
 local function HasRealStats(link)
   local item = ItemStats(link)

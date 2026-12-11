@@ -203,6 +203,8 @@ C_ChatInfo = {
 ForeverMyBis = nil -- optional addon; tests install a fake
 PawnIsInitialized = nil
 ForeverLevelingBiS_API = nil
+PawnIsReady = nil
+PlayerSpellsFrame = nil
 LE_PARTY_CATEGORY_HOME = 1
 LE_PARTY_CATEGORY_INSTANCE = 2
 SlashCmdList = {}
@@ -575,6 +577,7 @@ C_FriendList = { IsFriend = function(guid) return S.friends[guid] == true end }
 S.shift = false
 function IsShiftKeyDown() return S.shift end
 UIParent = CreateFrame("Frame", nil)
+UIParent:Show() -- the real one is shown, except under Alt+Z or a cinematic
 UISpecialFrames = {}
 
 -- Text, check state, focus and message lines for our own windows. Added to

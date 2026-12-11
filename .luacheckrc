@@ -27,7 +27,7 @@ read_globals = {
   -- units, group, inspect
   "UnitClass", "UnitGUID", "UnitLevel", "UnitName", "GetUnitName", "UnitIsUnit", "UnitIsPlayer",
   "UnitIsConnected", "CanInspect", "CheckInteractDistance", "NotifyInspect", "ClearInspectPlayer",
-  "InspectFrame", "IsInRaid", "IsInGroup", "GetNumGroupMembers", "GetNumSubgroupMembers",
+  "InspectFrame", "PlayerSpellsFrame", "IsInRaid", "IsInGroup", "GetNumGroupMembers", "GetNumSubgroupMembers",
   "InCombatLockdown", "Ambiguate",
   "GetSpecialization", "GetSpecializationInfo", "GetSpecializationInfoByID", "GetInspectSpecialization",
   -- UI, chat, sound
@@ -46,7 +46,7 @@ read_globals = {
   -- options panel (Config.lua): Settings API
   "Settings", "MinimalSliderWithSteppersMixin",
   -- optional Pawn API
-  "PawnGetItemData", "PawnGetSingleValueFromItem", "PawnGetAllScalesEx", "PawnIsInitialized",
+  "PawnGetItemData", "PawnGetSingleValueFromItem", "PawnGetAllScalesEx", "PawnIsInitialized", "PawnIsReady",
   -- optional ForeverMyBIS addon (one global table)
   "ForeverMyBis",
   -- optional Forever Leveling BiS public API (one global table)

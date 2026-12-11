@@ -1,16 +1,26 @@
 -- AntiGrief: optional Pawn scoring. Does nothing unless Pawn is loaded.
--- Pawn function names follow Pawn's public API; confirm them against the
--- Forever build's Pawn.lua before shipping (see Pawn integration).
+-- Checked against Pawn 2.14.13 (VgerMods/Pawn): PawnIsReady, PawnGetItemData,
+-- PawnGetSingleValueFromItem, PawnGetAllScalesEx.
 
 local _, ns = ...
 local Rules = ns.Rules
+local D = ns.Data
 
 -- Before Pawn initializes, its API prints "ERROR: ..." lines to chat
--- (VgerCore.Fail) instead of raising, so pcall can't hide them: wait for
--- PawnIsInitialized.
+-- (PawnCore.Fail) instead of raising, so pcall can't hide them: wait until
+-- it's ready. Pawn 2.14 made PawnIsInitialized a local and offers
+-- PawnIsReady(); older builds had the global.
+local function Ready()
+  if type(PawnIsReady) == "function" then
+    local ok, ready = pcall(PawnIsReady)
+    return ok and ready and true or false
+  end
+  return PawnIsInitialized and true or false
+end
+
 local function Available()
   local loaded = C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("Pawn")
-  return (loaded and PawnIsInitialized and type(PawnGetItemData) == "function"
+  return (loaded and Ready() and type(PawnGetItemData) == "function"
     and type(PawnGetSingleValueFromItem) == "function") and true or false
 end
 Rules.PawnAvailable = Available
@@ -29,7 +39,7 @@ local function ScalesForClass(classToken)
   if scaleCache[classToken] then return scaleCache[classToken] end
   local list = {}
   local all
-  if PawnIsInitialized and type(PawnGetAllScalesEx) == "function" then
+  if Ready() and type(PawnGetAllScalesEx) == "function" then
     local ok, res = pcall(PawnGetAllScalesEx)
     if ok then all = res end
   end
@@ -54,9 +64,24 @@ local function Score(link, scale)
   if type(v) == "number" then return v end
 end
 
+-- Like ForeverMyBIS and Forever Leveling BiS: trinkets and relics (effects a
+-- scale can't price) and items with nothing but armor or weapon damage (a
+-- plain robe or staff for a caster) are never "no value".
+local NO_VALUE_SKIP = { INVTYPE_TRINKET = true, INVTYPE_RELIC = true }
+local BASE_STATS = { RESISTANCE0_NAME = true, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = true }
+
+local function HasRealStats(link)
+  local stats = D.GetItemStats and D.GetItemStats(link)
+  if type(stats) ~= "table" then return false end
+  for k, v in pairs(stats) do
+    if not BASE_STATS[k] and (tonumber(v) or 0) ~= 0 then return true end
+  end
+  return false
+end
+
 -- Best score of an item across every scale for the class (nil = can't tell)
-function Rules.PawnBestScore(link, classToken)
-  if not Available() then return nil end
+function Rules.PawnBestScore(link, classToken, equipLoc)
+  if not Available() or NO_VALUE_SKIP[equipLoc] or not HasRealStats(link) then return nil end
   local best
   for _, scale in ipairs(ScalesForClass(classToken)) do
     local v = Score(link, scale)
@@ -64,6 +89,8 @@ function Rules.PawnBestScore(link, classToken)
   end
   return best
 end
+
+local NOISE = 0.5 -- within half a point of what they wear counts as even (as ForeverMyBIS)
 
 -- Relative change vs their worst equipped item in the slot(s), best spec wins.
 -- < 0 = worse under every spec. nil = can't tell (no Pawn, no scales, empty
@@ -83,7 +110,8 @@ function Rules.PawnUpgradeCheck(link, who, slots)
       if v and (not worst or v < worst) then worst = v end
     end
     if new and worst then
-      local delta = (new - worst) / math.max(worst, 1)
+      local delta = (new >= worst - NOISE) and math.max(0, (new - worst) / math.max(worst, 1))
+        or (new - worst) / math.max(worst, 1)
       if not bestDelta or delta > bestDelta then bestDelta = delta end
     end
   end

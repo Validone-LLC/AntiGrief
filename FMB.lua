@@ -9,7 +9,7 @@
 --   state.browsing   = true, so Hit and Defense count at the list's rate
 --                      instead of against *your* character's Hit, Defense
 --                      and worn gear (ns.HitRule / ns.DefenseRule return nil)
--- Verified against ForeverMyBIS 0.2.58 (Score.lua).
+-- Verified against ForeverMyBIS 0.2.78 (Score.lua, Data/Specs.lua).
 
 local _, ns = ...
 local Rules = ns.Rules
@@ -50,15 +50,25 @@ local SPEC_TREE = {
 }
 
 -- FMB spec keys ("warrior-arms") to judge a roller by: their own spec when
--- known, else all of the class's
+-- known, else all of the class's. A class's specs can include more than its
+-- three talent trees (0.2.78: druid-feral-tank, paladin-shockadin); a bear
+-- druid (104) is judged as druid-feral-tank when FMB has it.
+local OWN_SPEC = { [104] = "druid-feral-tank" }
 local function SpecsFor(f, classToken, specID)
   if type(classToken) ~= "string" then return {} end
   local cls = f.classes[classToken:lower()]
-  local list = cls and cls.treeSpecs
-  if type(list) ~= "table" then return {} end
+  local trees = cls and cls.treeSpecs
+  if type(trees) ~= "table" then return {} end
+  local all = type(cls.specs) == "table" and #cls.specs > 0 and cls.specs or trees
+  local own = OWN_SPEC[specID]
+  if own then
+    for _, s in ipairs(all) do
+      if s == own then return { own } end
+    end
+  end
   local tree = SPEC_TREE[specID]
-  if tree and list[tree] then return { list[tree] } end
-  return list
+  if tree and trees[tree] then return { trees[tree] } end
+  return all
 end
 Rules.FMBSpecsFor = function(classToken, specID)
   local f = FMB()
@@ -95,7 +105,7 @@ end
 -- piece, not a misfit.
 local NO_VALUE_SKIP = { INVTYPE_TRINKET = true, INVTYPE_RELIC = true }
 local BASE_STATS = { armor = true, bonusArmor = true, dps = true, speed = true, speed2 = true, twoHand = true,
-  weaponDamage = true, wmSword = true, wmAxe = true }
+  weaponDamage = true, wmSword = true, wmAxe = true, ohDagger = true }
 
 local function HasRealStats(f, link)
   if type(f.LinkStats) ~= "function" then return false end
