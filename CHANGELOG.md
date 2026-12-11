@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.1 (2026-12-11)
+
+For WoW: Forever 1.60.1. Existing settings and logs carry over.
+
+- Pawn scoring works again with current Pawn (2.14). Pawn no longer offers the global AntiGrief checked to see whether Pawn was ready, so Pawn scoring was silently never used and upgrades were judged by item level instead.
+- With ForeverMyBIS 0.2.78, a plain dagger or fist weapon is no longer flagged High as "no value" for a caster.
+- With ForeverMyBIS, a bear druid is judged as ForeverMyBIS's Feral tank spec, and a druid or paladin whose spec isn't known is also tried as Feral tank or Shockadin.
+- Pawn now treats an item within half a point of what the roller wears as even, like ForeverMyBIS and Forever Leveling BiS, so it no longer flags "0% below". Trinkets, relics and items with only armor or weapon damage are no longer flagged "no value" by Pawn.
+- A Need that was first judged below your alert level, for example before the roller's gear was scanned, now alerts if a later look finds it worse. The log entry is updated instead of the alert being lost.
+- An inspect that comes back with no gear at all (another addon's inspect, or the player moving out of range) is retried instead of being taken as an empty character. This could cause a false "still hasn't equipped it" alarm.
+- AntiGrief no longer inspects group members while Blizzard's talent window is showing someone else's talents.
+- Group announcements stay within the chat length limit, and an item named in the reason is sent as plain text.
+- Hiding the interface (Alt+Z, a cinematic) no longer marks the Gear scoring notice as read.
+- Forever Leveling BiS: bonus armor is counted under its own weight, and its item cache is capped.
+
+
 ## 1.3.0 (2026-12-08)
 
 For WoW: Forever 1.60.1. Existing settings and logs carry over.

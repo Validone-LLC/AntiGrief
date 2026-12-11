@@ -10,12 +10,14 @@ local TIMEOUT     = 4     -- give up on a request after this long
 local STALE_AFTER = 600   -- re-inspect cached gear older than this
 local RETRY_AFTER = 8     -- wait before retrying someone out of range
 local LINK_RETRY  = 0.6   -- re-read slots whose links weren't cached yet
+local EMPTY_TRIES = 3     -- inspects that found no gear at all before it's believed
 
 Inspect.cache = {}        -- guid -> { guid, name, class, level, spec, items = { [slot] = link }, ids = { [slot] = itemID }, time }
 -- Optional hook, called as onScan(guid, entry) after each completed inspect
 -- (the equip check in AntiGrief.lua uses it). Errors are caught.
 Inspect.onScan = nil
 local queue, queued, notBefore = {}, {}, {}
+local emptyReads = {} -- guid -> inspects in a row that found no gear
 -- The request in flight: { guid, unit, t, retry }. While `retry` is set we
 -- are waiting to re-read uncached links and must not start another inspect.
 local pending
@@ -109,8 +111,16 @@ function Inspect.QueueGroup(force)
   end
 end
 
+-- Blizzard's own inspect in use: the inspect window, or the talent frame
+-- showing someone else's talents (it skips ClearInspectPlayer then too)
 local function BlizzardInspectOpen()
-  return (InspectFrame and InspectFrame:IsShown()) and true or false
+  if InspectFrame and InspectFrame:IsShown() then return true end
+  local talents = PlayerSpellsFrame
+  if talents and talents.IsInspecting then
+    local ok, inspecting = pcall(talents.IsInspecting, talents)
+    if ok and inspecting then return true end
+  end
+  return false
 end
 
 -- Remove keys of `t` not in `keep` without mutating `t` during pairs()
@@ -130,6 +140,7 @@ function Inspect.Prune()
   end
   DropMissing(Inspect.cache, keep)
   DropMissing(notBefore, keep)
+  DropMissing(emptyReads, keep)
   for i = #queue, 1, -1 do
     local g = queue[i]
     if not keep[g] then queued[g] = nil; table.remove(queue, i) end
@@ -227,6 +238,21 @@ function Inspect.OnInspectReady(guid)
   entry.items, entry.ids, entry.time = {}, {}, GetTime()
   entry.spec = D.InspectSpecID(unit) -- nil when unknown (0, secret, API missing)
   local missing = ReadItems(unit, entry)
+  -- Nothing at all in any slot: the inspect data was cleared or replaced
+  -- under us (another addon's inspect, out of range). Caching it would make
+  -- the upgrade check see empty slots and the equip check a false "not
+  -- equipped". Retry; after EMPTY_TRIES such reads, believe it.
+  if next(entry.ids) == nil then
+    emptyReads[guid] = (emptyReads[guid] or 0) + 1
+    if emptyReads[guid] < EMPTY_TRIES then
+      pending = nil
+      notBefore[guid] = GetTime() + RETRY_AFTER
+      Inspect.Queue(guid, true)
+      if not BlizzardInspectOpen() then ClearInspectPlayer() end
+      return
+    end
+  end
+  emptyReads[guid] = nil
   Inspect.cache[guid] = entry
   notBefore[guid] = nil
   if Inspect.onScan then pcall(Inspect.onScan, guid, entry) end

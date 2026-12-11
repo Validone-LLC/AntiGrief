@@ -2,7 +2,7 @@
 ## Title: AntiGrief
 ## Notes: Scans your group's gear and warns you when someone rolls Need on loot that doesn't suit them.
 ## Author: Dennis Nayandin
-## Version: 1.3.0
+## Version: 1.3.1
 ## SavedVariables: AntiGriefDB
 ## OptionalDeps: ForeverMyBis, ForeverLevelingBiS, Pawn
 ## Category: Group & Loot

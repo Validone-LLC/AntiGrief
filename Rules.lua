@@ -179,7 +179,7 @@ function Rules.Evaluate(link, who)
         specName and ("their spec (" .. specName .. ")") or ("any " .. className .. " spec")))
     end
   elseif not statFlagged and scorer == "pawn" then
-    local best = Rules.PawnBestScore(link, cls)
+    local best = Rules.PawnBestScore(link, cls, equipLoc)
     if best and best <= 0 then
       add(D.HIGH, ("no value under any %s Pawn scale"):format(className))
     end

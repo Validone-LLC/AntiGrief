@@ -360,6 +360,19 @@ local function AlertSound(sound)
   end
 end
 
+-- The group announcement: the drop stays a link; links inside the reason
+-- (the item-level check names their current item) become plain [Name], and
+-- the reason is cut to keep the message within the 255-character chat limit.
+local CHAT_MAX = 255
+local function AnnounceText(short, link, reason)
+  reason = reason:gsub("|c[^|]*|H.-|h(%[.-%])|h|r", "%1"):gsub("|H.-|h(.-)|h", "%1")
+    :gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[^:|]*:", ""):gsub("|r", "")
+  local head = ("[AntiGrief] %s's Need on %s doesn't look like a fit: "):format(short, link)
+  local room = CHAT_MAX - #head
+  if #reason > room then reason = room > 3 and (reason:sub(1, room - 3) .. "...") or "" end
+  return head .. reason
+end
+
 -- Group announcements, rate-limited: each player+item once per ROLL_MEMORY,
 -- and at most one message every ANNOUNCE_GAP seconds
 local announced, lastAnnounce = {}, nil
@@ -382,7 +395,8 @@ end
 ---------------------------------------------------------------------------
 -- Alerts
 ---------------------------------------------------------------------------
-local recent = {}
+local recent = {}     -- dedupe key -> GetTime() of the first verdict
+local recentInfo = {} -- dedupe key -> { sev, notified, entry, count } of the last one
 
 local function DedupeKey(who, link)
   return (who.guid or who.name or "?") .. "|" .. ItemKey(link)
@@ -391,18 +405,37 @@ end
 -- Logs a misfit Need (any severity) and, when `notify` (at or above the
 -- alert threshold), also prints it, shows the banner and announces if
 -- enabled. No sound: that waits for the win.
+-- One Need is judged more than once (the select and result lines, after a
+-- scan, after the item loads). A repeat is dropped unless it's worse or
+-- newly crosses the threshold: then it updates the logged entry and alerts.
 local function Alert(who, link, findings, maxSev, itemNotLoaded, notify)
   if not findings or #findings == 0 or not D.SEV_COLOR[maxSev] then return end
   local now = GetTime()
   PruneOlder(recent, now, DEDUPE_WINDOW)
+  for k in pairs(recentInfo) do
+    if not recent[k] then recentInfo[k] = nil end
+  end
   local key = DedupeKey(who, link)
-  if recent[key] then return end
-  recent[key] = now
+  local prev = recent[key] and recentInfo[key]
+  if recent[key] and not prev then return end
+  if prev and maxSev <= prev.sev and (prev.notified or not notify) then return end
 
   SortFindings(findings)
-  local count = CountFlag(who.name)
-  AddLog({ who = who.name or "?", class = who.class, item = link, sev = maxSev,
-    why = findings[1].text, reasons = Texts(findings), run = count })
+  local count
+  if prev then
+    count = prev.count
+    local e = prev.entry
+    e.sev, e.why, e.reasons = maxSev, findings[1].text, Texts(findings)
+    WindowCall("Refresh")
+  else
+    recent[key] = now
+    count = CountFlag(who.name)
+    prev = { count = count, entry = { who = who.name or "?", class = who.class, item = link, sev = maxSev,
+      why = findings[1].text, reasons = Texts(findings), run = count } }
+    recentInfo[key] = prev
+    AddLog(prev.entry)
+  end
+  prev.sev, prev.notified = maxSev, prev.notified or notify
   if not notify then return end
 
   local notes = {}
@@ -417,7 +450,7 @@ local function Alert(who, link, findings, maxSev, itemNotLoaded, notify)
   else
     Banner(("AntiGrief: %s's Need on %s doesn't fit"):format(short, link))
   end
-  Announce(key, ("[AntiGrief] %s's Need on %s doesn't look like a fit: %s"):format(short, link, findings[1].text))
+  Announce(key, AnnounceText(short, link, findings[1].text))
 end
 
 -- Removes `x` from map[guid] (a list); true if it was there

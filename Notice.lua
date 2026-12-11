@@ -111,7 +111,11 @@ local function Create()
   okButton:SetText(OKAY or "OK")
   okButton:SetScript("OnClick", Close)
 
-  f:SetScript("OnHide", MarkSeen) -- Escape (UISpecialFrames) hides it without a click
+  -- Escape (UISpecialFrames) hides it without a click. Hiding the whole UI
+  -- (Alt+Z, a cinematic) hides it too: that doesn't count as read.
+  f:SetScript("OnHide", function()
+    if not (UIParent and UIParent:IsShown() == false) then MarkSeen() end
+  end)
   f:Hide()
   if type(UISpecialFrames) == "table" then table.insert(UISpecialFrames, FRAME_NAME) end
   return f
