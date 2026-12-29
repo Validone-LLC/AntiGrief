@@ -303,8 +303,9 @@ end
 
 local function GetItemStats(link)
   local d = lookup(link)
+  if not d or not cached(d) then return nil end
   local out = {}
-  if d and d.stats then for k, v in pairs(d.stats) do out[k] = v end end
+  if d.stats then for k, v in pairs(d.stats) do out[k] = v end end
   return out
 end
 
@@ -334,6 +335,20 @@ C_TooltipInfo = {
     if d.speed then lines[#lines + 1] = { leftText = "10 - 20 Damage", rightText = ("Speed %.2f"):format(d.speed) } end
     for _, e in ipairs(d.effects or {}) do lines[#lines + 1] = { leftText = "|cff00ff00" .. e .. "|r" } end
     return { lines = lines }
+  end,
+}
+
+-- S.talents = { points, points, points }: the inspected player's trees (nil =
+-- no talent data). Two nodes per tree, listed out of order.
+C_Traits = {
+  HasValidInspectData = function() return S.talents ~= nil end,
+  GetConfigInfo = function(id) if S.talents and id == -1 then return { ID = -1, type = 4, treeIDs = { 1117 } } end end,
+  GetTreeNodes = function() return { 32, 11, 21, 12, 31, 22 } end,
+  GetNodeInfo = function(_, node)
+    local tree, cell = math.floor(node / 10), node % 10
+    local p = S.talents[tree] or 0
+    local first = math.min(p, 5)
+    return { posX = tree * 4000 + cell * 600, activeRank = cell == 1 and first or p - first }
   end,
 }
 

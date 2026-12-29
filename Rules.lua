@@ -18,31 +18,61 @@ end
 
 -- Gear scoring for the upgrade and "no value" checks: ns.db.scorer, a number
 -- (the options dropdown stores numbers, like the severity one)
--- (5 came later: saved settings keep their numbers)
-Rules.SCORER_AUTO, Rules.SCORER_FMB, Rules.SCORER_PAWN, Rules.SCORER_ILVL, Rules.SCORER_FLB = 1, 2, 3, 4, 5
-Rules.SCORER_NAME = { "Automatic", "ForeverMyBIS", "Pawn", "Item level only", "Forever Leveling BiS" }
+-- Saved settings keep their numbers: 5 came later, and 4 was "Item level
+-- only" until 1.3.2.
+Rules.SCORER_AUTO, Rules.SCORER_FMB, Rules.SCORER_PAWN, Rules.SCORER_OWN, Rules.SCORER_FLB = 1, 2, 3, 4, 5
+Rules.SCORER_NAME = { "Automatic", "ForeverMyBIS", "Pawn", "AntiGrief's own weights", "Forever Leveling BiS" }
+-- What ActiveScorer returns -> its name
+Rules.SCORER_LABEL = { fmb = "ForeverMyBIS", flb = "Forever Leveling BiS", pawn = "Pawn", own = "AntiGrief's own weights" }
 
--- The addon that scores gear right now: "fmb", "flb", "pawn" or nil (item
--- level). Automatic prefers ForeverMyBIS, then Forever Leveling BiS, then
--- Pawn. A chosen addon that isn't loaded falls back to item level, not to
--- another addon.
+-- What scores gear right now: "fmb", "flb", "pawn" or "own" (Weights.lua).
+-- Automatic prefers ForeverMyBIS, then Forever Leveling BiS, then Pawn. A
+-- chosen addon that isn't loaded falls back to our own weights, not to
+-- another addon. Item levels are never used.
 function Rules.ActiveScorer()
   local choice = (ns.db and ns.db.scorer) or Rules.SCORER_AUTO
   local auto = (choice == Rules.SCORER_AUTO)
   if (auto or choice == Rules.SCORER_FMB) and Rules.FMBAvailable and Rules.FMBAvailable() then return "fmb" end
   if (auto or choice == Rules.SCORER_FLB) and Rules.FLBAvailable and Rules.FLBAvailable() then return "flb" end
   if (auto or choice == Rules.SCORER_PAWN) and Rules.PawnAvailable and Rules.PawnAvailable() then return "pawn" end
-  return nil
+  return "own"
 end
 
-local function ItemLevelOf(link)
-  if not link then return nil end
-  local getDetailed = (C_Item and C_Item.GetDetailedItemLevelInfo) or GetDetailedItemLevelInfo
-  local ilvl = getDetailed and getDetailed(link)
-  if not ilvl or ilvl == 0 then ilvl = select(4, D.GetItemInfo(link)) end
-  return ilvl
+-- The slots a drop competes for with what the roller wears, or nil when there
+-- is nothing fair to compare it with.
+-- A one-hander goes in either hand of someone holding two weapons, but only
+-- in the main hand next to a shield or a held off-hand item. One hand isn't
+-- compared with a two-hander, nor an off-hand weapon with a shield or orb:
+-- that's a change of setup, not a worse item.
+local TWO_HAND = "INVTYPE_2HWEAPON"
+local NOT_WEAPON = { INVTYPE_SHIELD = true, INVTYPE_HOLDABLE = true }
+local MAIN_ONLY = { 16 }
+local CANT_DUAL_WIELD = { PALADIN = true, DRUID = true, PRIEST = true, MAGE = true, WARLOCK = true }
+
+function Rules.SlotsToCompare(equipLoc, who)
+  local slots, items = D.SLOTS_FOR[equipLoc], who.items
+  if not slots or not items then return nil end
+  local function Loc(slot) return items[slot] and select(4, D.GetItemInfoInstant(items[slot])) or nil end
+  if equipLoc == "INVTYPE_WEAPON" or equipLoc == "INVTYPE_WEAPONMAINHAND" then
+    if Loc(16) == TWO_HAND then return nil end
+    if equipLoc == "INVTYPE_WEAPON" and (NOT_WEAPON[Loc(17)] or (not items[17] and CANT_DUAL_WIELD[who.class])) then
+      return MAIN_ONLY
+    end
+  elseif slots[1] == 17 and items[17] then
+    if (NOT_WEAPON[equipLoc] or false) ~= (NOT_WEAPON[Loc(17)] or false) then return nil end
+  end
+  return slots
 end
-Rules.ItemLevelOf = ItemLevelOf
+
+-- A worn item's score for the player, by the scorer in use, for display.
+-- Nil when it can't be scored (still loading, an effect only).
+function Rules.WornScore(link, who, slot)
+  local scorer = Rules.ActiveScorer()
+  if scorer == "fmb" then return Rules.FMBItemScore(link, who, slot) end
+  if scorer == "flb" then return Rules.FLBItemScore(link, who, slot) end
+  if scorer == "pawn" then return Rules.PawnItemScore(link, who) end
+  return Rules.OwnItemScore(link, who, slot)
+end
 
 -- Set of buckets from the item's plain stats
 local function StatBuckets(link)
@@ -91,7 +121,7 @@ local function EffectBuckets(link)
   return found
 end
 
--- Returns findings ({sev, text} list), highest severity (0 = fits), item level.
+-- Returns findings ({sev, text} list) and the highest severity (0 = fits).
 -- Returns nil for items AntiGrief doesn't judge (non-gear, cosmetics).
 function Rules.Evaluate(link, who)
   if type(link) ~= "string" or not who or not who.class then return nil end
@@ -109,7 +139,6 @@ function Rules.Evaluate(link, who)
   local cls = who.class
   local level = tonumber(who.level) or 0
   local className = D.ClassName(cls)
-  local ilvl = ItemLevelOf(link)
   -- bindType is nil while the item isn't cached
   local bindType = select(14, D.GetItemInfo(link))
   local scorer = Rules.ActiveScorer()
@@ -157,7 +186,13 @@ function Rules.Evaluate(link, who)
     end
     if anyBucket and not anyUseful then
       statFlagged = true
-      add(D.HIGH, ("stats/effects (%s) don't suit a %s"):format(table.concat(Labels(found), ", "), className))
+      -- name the spec when it, not the class, decided
+      local suits, article = className, "a"
+      if who.spec and D.SPEC_STATS[who.spec] then
+        suits = D.SPEC_NAME[who.spec] .. " " .. className
+        if suits:find("^[AEIOU]") then article = "an" end
+      end
+      add(D.HIGH, ("stats/effects (%s) don't suit %s %s"):format(table.concat(Labels(found), ", "), article, suits))
     else
       -- stats fit, but an Equip/Use effect doesn't: a Low note only
       local offRole = Labels(effects, useful)
@@ -185,47 +220,32 @@ function Rules.Evaluate(link, who)
     end
   end
 
-  -- 4) Not an upgrade over what they wear (needs a gear scan); the chosen
-  -- scoring addon first, item level fallback
-  local slots = D.SLOTS_FOR[equipLoc]
-  if who.items and slots then
-    local delta, tool, judgedFor
-    if scorer == "fmb" then
-      local specName
-      delta, specName = Rules.FMBUpgradeCheck(link, who, slots)
-      tool = "ForeverMyBIS"
-      judgedFor = specName and ("for their spec (" .. specName .. ")") or ("for every " .. className .. " spec")
-    elseif scorer == "flb" then
-      local specName
-      delta, specName = Rules.FLBUpgradeCheck(link, who, slots)
-      tool = "Forever Leveling BiS"
-      judgedFor = specName and ("for their spec (" .. specName .. ")") or ("for every " .. className .. " spec")
-    elseif scorer == "pawn" then
+  -- 4) Not an upgrade over what they wear (needs a gear scan). No verdict when
+  -- the stats can't be compared.
+  local slots = Rules.SlotsToCompare(equipLoc, who)
+  if slots then
+    local delta, tool, judgedFor, specName
+    if scorer == "pawn" then
       delta = Rules.PawnUpgradeCheck(link, who, slots)
       tool, judgedFor = "Pawn", "under every " .. className .. " spec"
+    else
+      if scorer == "fmb" then
+        delta, specName = Rules.FMBUpgradeCheck(link, who, slots)
+        tool = "ForeverMyBIS"
+      elseif scorer == "flb" then
+        delta, specName = Rules.FLBUpgradeCheck(link, who, slots)
+        tool = "Forever Leveling BiS"
+      else
+        delta, specName = Rules.OwnUpgradeCheck(link, who, slots)
+        tool = "AntiGrief"
+      end
+      judgedFor = specName and ("for their spec (" .. specName .. ")") or ("for every " .. className .. " spec")
     end
-    if delta then
-      if delta < 0 then
-        local sev = (delta <= -0.2) and D.HIGH or D.MEDIUM
-        add(sev, ("not an upgrade: %s scores it %d%% below their current %s %s"):format(
-          tool, math.floor(-delta * 100 + 0.5), _G[equipLoc] or "item", judgedFor))
-      end
-    elseif ilvl then
-      -- an empty slot always counts as an upgrade; otherwise compare to the lowest
-      local worst, worstLink, emptySlot = nil, nil, false
-      for _, slot in ipairs(slots) do
-        local eq = who.items[slot]
-        if not eq then
-          emptySlot = true
-        else
-          local eqLvl = ItemLevelOf(eq)
-          if eqLvl and (not worst or eqLvl < worst) then worst, worstLink = eqLvl, eq end
-        end
-      end
-      local margin = (ns.db and tonumber(ns.db.upgradeMargin)) or 8
-      if not emptySlot and worst and (worst - ilvl) >= margin then
-        add(D.MEDIUM, ("not an upgrade: item level %d vs their %s (item level %d)"):format(ilvl, worstLink, worst))
-      end
+    if delta and delta < 0 then
+      -- our own weights are rougher: never more than Medium
+      local sev = (delta <= -0.2 and scorer ~= "own") and D.HIGH or D.MEDIUM
+      add(sev, ("not an upgrade: %s scores it %d%% below their current %s %s"):format(
+        tool, math.floor(-delta * 100 + 0.5), _G[equipLoc] or "item", judgedFor))
     end
   end
 
@@ -234,5 +254,5 @@ function Rules.Evaluate(link, who)
     add(D.LOW, "Bind on Equip, so it could be resold")
   end
 
-  return findings, maxSev, ilvl
+  return findings, maxSev
 end

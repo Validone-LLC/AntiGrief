@@ -10,6 +10,9 @@
 -- addon's own tooltip score but not identical: hit caps, set bonuses, item
 -- effects and racial bonuses aren't counted.
 -- API reference: https://github.com/thunder426/ForeverLevelingBiS-API
+--
+-- AntiGrief's own weights (Weights.lua) offer the same two calls and are
+-- scored by the same code: the Rules.Own... functions at the end.
 
 local _, ns = ...
 local Rules = ns.Rules
@@ -51,22 +54,67 @@ local function SpecName(spec)
   return SPEC_NAME[spec] or (spec:sub(1, 1):upper() .. spec:sub(2))
 end
 
--- Spec keys to judge a roller by: their own spec when known, else all of the class's
-local function SpecsFor(a, classToken, specID)
+-- The spec's name for a finding; nil when every spec of the class was tried.
+-- "Feral", not "Feral (cat)", when the bear was tried too.
+local function JudgedName(specs, known)
+  if #specs == 1 then return SpecName(specs[1]) end
+  if not known then return nil end
+  return (SpecName(specs[1]):gsub(" %(.*%)$", ""))
+end
+
+-- Since API version 7 GetSpecs also lists builds. PvP builds (9) are left out:
+-- they pay for Stamina and armor by *your* Damage / Survival slider. So are
+-- end-game builds the roller is too low for, which keep level 60 weights.
+local function IsCandidate(a, classToken, spec, level)
+  if type(a.GetBuild) ~= "function" then return true end
+  local ok, build = pcall(a.GetBuild, classToken, spec)
+  if not ok or type(build) ~= "table" then return true end
+  if build.pvp then return false end
+  level = tonumber(level) or 0
+  if level <= 0 then level = MAX_LEVEL end
+  return level >= (tonumber(build.fromLevel) or 0)
+end
+
+-- Played from the same talent tree: the talents alone can't tell them apart
+local SAME_TREE = { [103] = "bear", [255] = "survivalmelee" }
+
+local function ParentOf(a, classToken, spec)
+  if type(a.GetBuild) ~= "function" then return nil end
+  local ok, build = pcall(a.GetBuild, classToken, spec)
+  return ok and type(build) == "table" and build.parent or nil
+end
+
+-- Spec keys to judge a roller by: their own spec when known (with the builds
+-- and specs played from its tree), else all of the class's. Second return:
+-- true for their own spec.
+local function SpecsFor(a, classToken, specID, level)
   if type(classToken) ~= "string" then return {} end
   local ok, list = pcall(a.GetSpecs, classToken)
   if not ok or type(list) ~= "table" then return {} end
   local own = SPEC_KEY[specID]
   if own then
     for _, s in ipairs(list) do
-      if s == own then return { own } end
+      if s == own then
+        local mine = { own }
+        for _, b in ipairs(list) do
+          if b == SAME_TREE[specID] or (ParentOf(a, classToken, b) == own and IsCandidate(a, classToken, b, level)) then
+            mine[#mine + 1] = b
+          end
+        end
+        return mine, true
+      end
     end
   end
-  return list
+  local out = {}
+  for _, s in ipairs(list) do
+    if IsCandidate(a, classToken, s, level) then out[#out + 1] = s end
+  end
+  return out
 end
-Rules.FLBSpecsFor = function(classToken, specID)
+Rules.FLBSpecsFor = function(classToken, specID, level)
   local a = API()
-  return a and SpecsFor(a, classToken, specID) or {}
+  if not a then return {} end
+  return SpecsFor(a, classToken, specID, level)
 end
 
 -- Game stat keys (GetItemStats) -> the API's weight keys
@@ -93,11 +141,13 @@ local GAME_STATS = {
 local GAME_PCT = {
   ITEM_MOD_HIT_RATING_SHORT = { "hitPct", 10 }, ITEM_MOD_CRIT_RATING_SHORT = { "critPct", 14 },
   ITEM_MOD_DODGE_RATING_SHORT = { "dodgePct", 12 }, ITEM_MOD_PARRY_RATING_SHORT = { "parryPct", 15 },
-  ITEM_MOD_BLOCK_RATING_SHORT = { "blockPct", 5 },
+  ITEM_MOD_BLOCK_RATING_SHORT = { "blockPct", 5 }, ITEM_MOD_HASTE_RATING_SHORT = { "hastePct", 10 },
 }
 -- Equip: lines with a percentage (English client; other languages fall back
 -- to GameStats' ratings, if any)
 local PCT_LINES = {
+  -- expertise, before dodge: "Reduces chance to be Dodged or Parried by 1.0%"
+  { "reduces chance to be dodged or parried by (%d+%.?%d*)%%", "expPct" },
   { "critical strike[^%d]*by (%d+)%%", "critPct" },
   { "chance to hit[^%d]*by (%d+)%%", "hitPct" },
   { "dodge[^%d]*by (%d+)%%", "dodgePct" },
@@ -222,46 +272,73 @@ local function HasRealStats(link)
   return false
 end
 
-function Rules.FLBBestScore(link, who, equipLoc)
-  local a = API()
+local function BestScore(a, link, who, equipLoc)
   if not a or not who or NO_VALUE_SKIP[equipLoc] then return nil end
   local slots = D.SLOTS_FOR[equipLoc]
   if not slots or not HasRealStats(link) then return nil end
-  local specs = SpecsFor(a, who.class, who.spec)
+  local specs, known = SpecsFor(a, who.class, who.spec, who.level)
   local best
   for _, spec in ipairs(specs) do
     local v = Score(a, link, slots[1], who.class, spec, who.level)
     if v and (not best or v > best) then best = v end
   end
   if best == nil then return nil end
-  return best, (#specs == 1) and SpecName(specs[1]) or nil
+  return best, JudgedName(specs, known)
 end
 
 local NOISE = 0.5 -- within half a point of what they wear counts as even
 
+-- Score of one item for the roller, the best of the specs they could be
+local function ItemScore(a, link, who, slot)
+  if not a then return nil end
+  local best
+  for _, spec in ipairs((SpecsFor(a, who.class, who.spec, who.level))) do
+    local v = Score(a, link, slot, who.class, spec, who.level)
+    if v and (not best or v > best) then best = v end
+  end
+  return best
+end
+
 -- Relative change vs what they wear, the most favourable spec and slot
 -- winning: < 0 = worse for every spec they could be. Returns delta and, when
--- one spec was judged, its name. nil = can't tell (no addon, nothing scored,
--- empty slot); the caller then falls back to the item-level check.
-function Rules.FLBUpgradeCheck(link, who, slots)
-  local a = API()
+-- one spec was judged, its name. nil = no verdict: no weights, nothing
+-- scored, an empty slot (always an upgrade), or worse than one ring while the
+-- other can't be scored.
+local function UpgradeCheck(a, link, who, slots, noise)
   if not a or not who or not who.items or not slots then return nil end
   for _, slot in ipairs(slots) do
     if not who.items[slot] then return nil end -- empty slot: always an upgrade
   end
-  local specs = SpecsFor(a, who.class, who.spec)
-  local bestDelta
+  local specs, known = SpecsFor(a, who.class, who.spec, who.level)
+  local bestDelta, unknown
   for _, spec in ipairs(specs) do
     for _, slot in ipairs(slots) do
       local new = Score(a, link, slot, who.class, spec, who.level)
       local old = Score(a, who.items[slot], slot, who.class, spec, who.level)
       if new and old then
-        local delta = (new >= old - NOISE) and math.max(0, (new - old) / math.max(old, 1))
+        local delta = (new >= old - (noise or NOISE)) and math.max(0, (new - old) / math.max(old, 1))
           or (new - old) / math.max(old, 1)
         if not bestDelta or delta > bestDelta then bestDelta = delta end
+      elseif new then
+        unknown = true
       end
     end
   end
-  if not bestDelta then return nil end
-  return bestDelta, (#specs == 1) and SpecName(specs[1]) or nil
+  if not bestDelta or (unknown and bestDelta < 0) then return nil end
+  return bestDelta, JudgedName(specs, known)
+end
+
+function Rules.FLBBestScore(link, who, equipLoc) return BestScore(API(), link, who, equipLoc) end
+function Rules.FLBItemScore(link, who, slot) return ItemScore(API(), link, who, slot) end
+function Rules.FLBUpgradeCheck(link, who, slots) return UpgradeCheck(API(), link, who, slots) end
+
+-- Our own weights are round numbers: call an item worse only when it is
+-- clearly so, and leave trinkets and relics alone (what they do isn't a stat)
+local OWN_MARGIN, OWN_GAP = 0.15, 2 -- share, and points
+function Rules.OwnItemScore(link, who, slot) return ItemScore(ns.Weights, link, who, slot) end
+function Rules.OwnUpgradeCheck(link, who, slots)
+  if NO_VALUE_SKIP[select(4, D.GetItemInfoInstant(link))] then return nil end
+  local delta, specName = UpgradeCheck(ns.Weights, link, who, slots, OWN_GAP)
+  if delta and delta < 0 and delta > -OWN_MARGIN then delta = 0 end
+  return delta, specName
 end

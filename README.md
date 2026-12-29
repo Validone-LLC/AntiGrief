@@ -34,13 +34,15 @@ To decide whether a Need is an upgrade for the player rolling, AntiGrief can use
 | [ForeverMyBIS](https://www.curseforge.com/projects/1785363) (recommended) | Its score for the roller's class, spec and level |
 | [Forever Leveling BiS](https://www.curseforge.com/wow/addons/forever-leveling-bis) | Its stat weights for the roller's class, spec and level |
 | [Pawn](https://www.curseforge.com/wow/addons/pawn) | Its scales for the roller's class |
-| Item level only | Item level against the **Upgrade margin** (default 8) |
+| AntiGrief's own weights | Built-in stat weights for the roller's class and spec; simpler, so only clear downgrades are flagged |
 
-The **Gear scoring** option picks one. Automatic, the default, uses ForeverMyBIS if it's installed, then Forever Leveling BiS, then Pawn, then item level. If the addon you pick isn't installed, item level is used.
+The **Gear scoring** option picks one. Automatic, the default, uses ForeverMyBIS if it's installed, then Forever Leveling BiS, then Pawn, then AntiGrief's own weights. If the addon you pick isn't installed, AntiGrief's own weights are used. Item levels are never used.
 
-With ForeverMyBIS or Forever Leveling BiS, the roller's spec is used when the game reports it; otherwise every spec of their class is tried, and the item only counts as worse if it's worse for all of them. Pawn always tries every scale for the class. An item worth nothing to any of them is flagged too. With ForeverMyBIS and Forever Leveling BiS, trinkets, relics and items with only armor or weapon damage are never flagged this way.
+If the stats of an item can't be compared, it isn't called a downgrade. For rings, trinkets and one-handed weapons, a drop has to be worse than both worn items; next to a shield or a held off-hand item, only the main hand counts. AntiGrief's own weights were set with [ForeverMyBIS](https://forevermybis.com) as the reference.
 
-The scoring addon's own settings carry over to other players: for level 60 rollers, the custom stat weights and tank options you set in ForeverMyBIS; at any level, a weight profile you made in Forever Leveling BiS for their spec.
+Except with Pawn, the roller's spec is used when their gear scan shows it: at least 10 talent points, more than half of them in one tree. Everyone is scanned again at the first drop after they join, in case they changed spec. Feral druids are judged as both cat and bear. Otherwise every spec of their class is tried, and the item only counts as worse if it's worse for all of them. Pawn always tries every scale for the class. With a scoring addon, an item worth nothing to any of them is flagged too, except that ForeverMyBIS and Forever Leveling BiS never flag trinkets, relics and items with only armor or weapon damage this way. AntiGrief's own weights don't judge trinkets and relics at all.
+
+Your own ForeverMyBIS settings (custom weights, talents, tank list) aren't used to judge other players. A weight profile you made in Forever Leveling BiS for their spec still is.
 
 Forever Leveling BiS only scores items for your own character, so AntiGrief takes its stat weights for the roller and adds up the item's stats, weapon DPS and speed itself. The result is close to its tooltip score but not identical: hit caps, set bonuses, item effects and racial bonuses aren't counted.
 
@@ -55,12 +57,12 @@ Forever Leveling BiS only scores items for your own character, so AntiGrief take
 | `/ag on` / `/ag off` | Enable or disable |
 | `/ag log` | Open the log window |
 | `/ag test <shift-click an item>` | Judge an item against your group |
+| `/ag pretend [name] <shift-click an item>` | Try out the alert as if someone rolled Need on the item. With group announcements on, the group sees it too, marked "(test)" |
 | `/ag scan` | Re-scan the group's gear |
-| `/ag gear <name>` | Show a group member's scanned gear |
+| `/ag gear <name>` | Show a group member's scanned gear and what it scores for them |
 | `/ag sev 1-3` | Lowest severity that alerts (1 Low, 2 Medium, 3 High) |
-| `/ag margin 0-30` | Item-level gap for the item-level upgrade check |
 | `/ag ignore <name>` | Never flag this player (again to undo; on its own, lists them) |
-| `/ag scoring auto`, `fmb`, `flb`, `pawn` or `ilvl` | Choose what judges upgrades: automatic, ForeverMyBIS, Forever Leveling BiS, Pawn or item level only |
+| `/ag scoring auto`, `fmb`, `flb`, `pawn` or `own` | Choose what judges upgrades: automatic, ForeverMyBIS, Forever Leveling BiS, Pawn or AntiGrief's own weights |
 | `/ag sound`, `screen`, `announce`, `drops`, `minimap`, `tooltip`, `badge`, `friends` | Toggle a setting |
 | `/ag history` / `/ag clear` | Full history in an **AG Logs** chat tab, or clear the log |
 | `/ag feedback` | Discord link for feedback and bug reports |

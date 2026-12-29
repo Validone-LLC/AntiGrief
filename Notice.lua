@@ -19,8 +19,8 @@ local BODY = GOLD .. "New: choose a gear comparison addon|r\n\n"
   .. "for the player rolling.\n\n"
   .. "Supported: ForeverMyBIS (recommended), Forever Leveling BiS and Pawn.\n\n"
   .. "The comparison addon must be installed for AntiGrief to use it. Only you need it, "
-  .. "not the players you group with. Without one, AntiGrief falls back to a basic "
-  .. "item-level comparison."
+  .. "not the players you group with. Without one, AntiGrief uses its own, "
+  .. "simpler stat weights."
 local FOOTER = GREY .. "Change it any time: Esc > Options > AddOns > AntiGrief > Gear scoring, or /ag scoring.|r"
 
 local frame
@@ -36,9 +36,7 @@ function Notice.StatusText()
     return name .. ": " .. (yes and (GREEN .. "installed|r") or (GREY .. "not installed|r"))
   end
   local active = ns.Rules and ns.Rules.ActiveScorer and ns.Rules.ActiveScorer()
-  local using = (active == "fmb" and "ForeverMyBIS") or (active == "flb" and "Forever Leveling BiS")
-    or (active == "pawn" and "Pawn")
-    or "the basic item-level comparison"
+  local using = active and ns.Rules.SCORER_LABEL[active] or "its own weights"
   return mark("ForeverMyBIS", Installed("FMBAvailable"))
     .. "\n" .. mark("Forever Leveling BiS", Installed("FLBAvailable"))
     .. "\n" .. mark("Pawn", Installed("PawnAvailable"))
@@ -131,7 +129,7 @@ function Notice.Show()
   if not ok then
     if DEFAULT_CHAT_FRAME then
       DEFAULT_CHAT_FRAME:AddMessage("|cff40c0ffAntiGrief|r: new Gear scoring option. ForeverMyBIS (recommended), "
-        .. "Forever Leveling BiS or Pawn must be installed for AntiGrief to use it; otherwise it uses a basic item-level comparison. "
+        .. "Forever Leveling BiS or Pawn must be installed for AntiGrief to use it; otherwise it uses its own stat weights. "
         .. "See /ag scoring.")
     end
     MarkSeen()

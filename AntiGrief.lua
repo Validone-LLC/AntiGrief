@@ -5,15 +5,16 @@ local D, Inspect, Rules = ns.Data, ns.Inspect, ns.Rules
 
 local DEFAULTS = {
   enabled = true, minSeverity = 2, sound = true, screen = true,
-  announce = false, dropReport = true, upgradeMargin = 8, scorer = 1, log = {},
+  announce = false, dropReport = true, scorer = 1, log = {},
   minimapButton = true, minimapAngle = 225,
   ignore = {}, skipFriends = true, tooltip = true, lootBadge = true,
   scoringNoticeSeen = false, -- the 1.3.0 Gear scoring notice (Notice.lua) was closed
 }
 -- Keys from older versions, removed from the saved settings on load.
 -- `hints` (off by default) was replaced by `dropReport` (on by default);
--- `usePawn` (1.2.1) by `scorer` (1.3.0: ForeverMyBIS, Pawn or item level).
-local RETIRED_KEYS = { "hints", "usePawn", "useFMB" }
+-- `usePawn` (1.2.1) by `scorer` (1.3.0); `upgradeMargin` went with the
+-- item-level check (1.3.2).
+local RETIRED_KEYS = { "hints", "usePawn", "useFMB", "upgradeMargin" }
 
 local DEDUPE_WINDOW = 60  -- seconds; select line and result line alert once
 local LOG_MAX       = 50
@@ -21,9 +22,8 @@ local LOAD_RETRIES  = 3   -- uncached item: retry this many times, 1 s apart
 local RESCAN_GAP    = 30  -- UNIT_INVENTORY_CHANGED re-scan at most this often
 local DROP_REPORT_MAX = 10   -- drop report: above this many members, collapse; cap on "doesn't fit" lines
 local ROLL_MEMORY     = 900  -- seconds a reported rollID is remembered (rolls last minutes)
-local MARGIN_MIN, MARGIN_MAX = 0, 30 -- upgradeMargin range; matches the options slider
 local EQUIP_CHECK_DELAY   = 15  -- seconds after a flagged Need win before the first look at the winner's gear
-local EQUIP_CHECK_WAIT    = 120 -- wait this long for a fresh inspect (range, combat) before calling it unknown
+local EQUIP_CHECK_WAIT    = 120 -- wait this long for a fresh inspect (combat, no answer) before calling it unknown
 local EQUIP_RECHECK_AFTER = 120 -- second look no sooner than this after the win, and out of combat
 local EQUIP_COMBAT_WAIT   = 600 -- ...or this long after the win even if the fighting goes on
 local EQUIP_POLL          = 5   -- how often to see whether the second look is due
@@ -360,17 +360,31 @@ local function AlertSound(sound)
   end
 end
 
--- The group announcement: the drop stays a link; links inside the reason
--- (the item-level check names their current item) become plain [Name], and
--- the reason is cut to keep the message within the 255-character chat limit.
+-- The group announcement: the drop stays a link; any link inside the reason
+-- becomes plain [Name], and the reason is cut to keep the message within the
+-- 255-character chat limit. `test`: marked as one, so nobody takes it for real.
 local CHAT_MAX = 255
-local function AnnounceText(short, link, reason)
+local function AnnounceText(short, link, reason, test)
   reason = reason:gsub("|c[^|]*|H.-|h(%[.-%])|h|r", "%1"):gsub("|H.-|h(.-)|h", "%1")
     :gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[^:|]*:", ""):gsub("|r", "")
-  local head = ("[AntiGrief] %s's Need on %s doesn't look like a fit: "):format(short, link)
+  local head = ("[AntiGrief] %s%s's Need on %s doesn't look like a fit: "):format(test and "(test) " or "", short, link)
   local room = CHAT_MAX - #head
   if #reason > room then reason = room > 3 and (reason:sub(1, room - 3) .. "...") or "" end
   return head .. reason
+end
+
+-- Posts to the group's chat. Returns the channel, or nil and why not.
+local function SendToGroup(text)
+  -- A send blocked by chat lockdown isn't an error pcall can catch, so check first
+  local lockdown = C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown()
+  if lockdown then return nil, "the game blocks addon messages right now" end
+  local inInstance = LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE)
+  local channel = (inInstance and "INSTANCE_CHAT") or (IsInRaid() and "RAID") or "PARTY"
+  local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
+  if not send then return nil, "the game has no function for it" end
+  local ok, err = pcall(send, text, channel)
+  if not ok then return nil, tostring(err) end
+  return channel
 end
 
 -- Group announcements, rate-limited: each player+item once per ROLL_MEMORY,
@@ -378,18 +392,10 @@ end
 local announced, lastAnnounce = {}, nil
 local function Announce(key, text)
   if not ns.db.announce then return end
-  -- A send blocked by chat lockdown isn't an error pcall can catch, so check first
-  local lockdown = C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown()
-  if lockdown then return end
   local now = GetTime()
   PruneOlder(announced, now, ROLL_MEMORY)
   if announced[key] or (lastAnnounce and now - lastAnnounce < ANNOUNCE_GAP) then return end
-  local inInstance = LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE)
-  local channel = (inInstance and "INSTANCE_CHAT") or (IsInRaid() and "RAID") or "PARTY"
-  local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
-  if send and pcall(send, text, channel) then
-    announced[key], lastAnnounce = now, now
-  end
+  if SendToGroup(text) then announced[key], lastAnnounce = now, now end
 end
 
 ---------------------------------------------------------------------------
@@ -471,7 +477,7 @@ end
 -- Scan on Need: when the roller's gear is unscanned or stale, the upgrade
 -- check can't run. Unless the verdict already alerts without it, inspect
 -- them now (front of the queue) and hold the verdict until the scan lands,
--- or NEED_SCAN_WAIT s at most (combat, out of range), then judge anyway.
+-- or NEED_SCAN_WAIT s at most (combat, no answer), then judge anyway.
 ---------------------------------------------------------------------------
 local scanWaits = {} -- guid -> list of { name, link, key } held Need verdicts
 local Judge -- forward: WaitForScan and Judge call each other
@@ -498,16 +504,19 @@ local function WaitForScan(who, name, link)
 end
 
 -- Inspect.onScan part: judge the held verdicts with the fresh gear. If some
--- links weren't cached yet, wait for Inspect's re-read of them first.
+-- links or item details weren't cached yet, give them a moment to load first
+-- (Inspect requests both).
 local function OnScanNeeds(guid, entry)
   local list = scanWaits[guid]
-  if not list then return end
+  -- an inspect requested before the drop doesn't settle it; the next one will
+  if not list or Inspect.AwaitingDropScan(guid) then return end
   scanWaits[guid] = nil
   local function run()
     for _, w in ipairs(list) do Judge(w.name, w.link, LOAD_RETRIES, true) end
   end
   for slot in pairs(entry.ids or {}) do
-    if not (entry.items and entry.items[slot]) then
+    local worn = entry.items and entry.items[slot]
+    if not worn or not D.GetItemInfo(worn) then
       C_Timer.After(Inspect.LINK_RETRY + 0.1, run)
       return
     end
@@ -531,10 +540,14 @@ function Judge(name, link, attempt, final)
   -- only need GetItemInfoInstant; stat and upgrade data stay nil)
   local who = Inspect.Who(unit)
   if not who then return end
+  local wantsScan = not final and WantsScan(who, link)
+  -- A new scan is coming: gear from before the drop may be another spec's set,
+  -- so only what's wrong for the class whatever they wear alerts right away
+  if wantsScan and Inspect.AwaitingDropScan(who.guid) then who.items, who.scanned = nil, nil end
   local findings, maxSev = Rules.Evaluate(link, who)
   if not findings then return end
   local notify = maxSev >= (ns.db.minSeverity or 2)
-  if not notify and not final and WantsScan(who, link) then
+  if not notify and wantsScan then
     WaitForScan(who, name, link)
     return
   end
@@ -799,6 +812,57 @@ local function VerdictLine(r)
   return line
 end
 
+-- /ag pretend [name] <item>: shows the alert as if they had just rolled Need
+-- on the item: chat line, banner and, when announcing is on, the group message
+-- marked "(test)". Without a name, whoever the item suits least, others before
+-- you. Nothing is logged or counted, the friends and ignore lists and the
+-- announcement limits don't apply, and it says why when something can't be shown.
+local function Pretend(rest)
+  local link, ls, le = ExtractItemLink(rest)
+  if not link then Print("usage: /ag pretend [name] <shift-click an item>"); return end
+  local name = (rest:sub(1, ls - 1) .. rest:sub(le + 1)):match("^%s*(.-)%s*$")
+  local me = ns.GUID("player")
+  local wanted
+  if name ~= "" then
+    local unit = UnitByName(name)
+    wanted = unit and ns.GUID(unit)
+    if not wanted then Print("no group member named " .. name); return end
+  end
+  local results = EvaluateGroup(link)
+  if not results then Print("AntiGrief doesn't judge this item (not equippable gear)"); return end
+  local pick
+  for _, r in ipairs(results) do
+    if #r.findings > 0 and D.SEV_COLOR[r.maxSev] and (not wanted or r.who.guid == wanted) then
+      local other, pickOther = r.who.guid ~= me, pick and pick.who.guid ~= me
+      if not pick or (other and not pickOther) or (other == pickOther and r.maxSev > pick.maxSev) then pick = r end
+    end
+  end
+  if not pick then
+    Print(("nothing to alert: %s suits %s. Try an item that doesn't."):format(link, name ~= "" and name or "everyone here"))
+    return
+  end
+
+  local who, findings = pick.who, pick.findings
+  SortFindings(findings)
+  local short = Short(who.name)
+  local notes = { "test, not a real roll" }
+  if not who.items then notes[2] = "gear not scanned" end
+  Print(FlagLine(who.name, "rolled Need on %s", link, findings, pick.maxSev, notes))
+  Banner(("AntiGrief: %s's Need on %s doesn't fit"):format(short, link))
+  if pick.maxSev < (ns.db.minSeverity or 2) then
+    Line("a real roll wouldn't alert: you're only alerted at " .. (D.SEV_NAME[ns.db.minSeverity] or "?") .. " and above")
+  end
+  if not ns.db.screen then Line("no banner: it's off (/ag screen)") end
+  if not ns.db.announce then
+    Line("not sent to the group: announcing is off (/ag announce)")
+  elseif not IsInGroup() then
+    Line("not sent to the group: you're not in one")
+  else
+    local channel, why = SendToGroup(AnnounceText(short, link, findings[1].text, true))
+    Line(channel and ("group message sent to " .. channel) or ("not sent to the group: " .. why))
+  end
+end
+
 ---------------------------------------------------------------------------
 -- Drop report (START_LOOT_ROLL). Private: never sent to group chat.
 ---------------------------------------------------------------------------
@@ -887,19 +951,16 @@ local SCORING_WORDS = {
   flb = Rules.SCORER_FLB, flbis = Rules.SCORER_FLB, levelingbis = Rules.SCORER_FLB,
   foreverlevelingbis = Rules.SCORER_FLB,
   pawn = Rules.SCORER_PAWN,
-  ilvl = Rules.SCORER_ILVL, ilevel = Rules.SCORER_ILVL, itemlevel = Rules.SCORER_ILVL,
+  own = Rules.SCORER_OWN, antigrief = Rules.SCORER_OWN, builtin = Rules.SCORER_OWN,
 }
 
--- "Automatic (using ForeverMyBIS)", "Pawn", "Pawn (not loaded, using item level)"
+-- "automatic (using ForeverMyBIS)", "Pawn", "Pawn (not loaded, using AntiGrief's own weights)"
 local function ScoringStatus()
   local choice = ns.db.scorer
-  local active = Rules.ActiveScorer()
-  local using = (active == "fmb" and "ForeverMyBIS") or (active == "flb" and "Forever Leveling BiS")
-    or (active == "pawn" and "Pawn") or "item level"
-  if choice == Rules.SCORER_ILVL then return "item level only" end
+  local using = Rules.SCORER_LABEL[Rules.ActiveScorer()]
   if choice == Rules.SCORER_AUTO then return "automatic (using " .. using .. ")" end
   local name = Rules.SCORER_NAME[choice] or "?"
-  return active and name or (name .. " (not loaded, using item level)")
+  return name == using and name or (name .. " (not loaded, using " .. using .. ")")
 end
 
 local HELP = {
@@ -907,12 +968,12 @@ local HELP = {
   "/ag config - open the options panel",
   "/ag on | off - enable or disable",
   "/ag scan - re-scan the group's gear",
-  "/ag gear <name> - show a member's cached gear",
+  "/ag gear <name> - show a member's scanned gear and what it scores for them",
   "/ag test <shift-click item> - evaluate an item against the group",
+  "/ag pretend [name] <item> - try out the alert, as if they rolled Need on it",
   "/ag sev 1-3 - alert threshold (1 Low, 2 Medium, 3 High)",
-  "/ag margin 0-30 - item-level gap for the upgrade check",
   "/ag drops - toggle the fit report on new drops (alias: hints)",
-  "/ag scoring auto | fmb | flb | pawn | ilvl - what judges upgrades: ForeverMyBIS, Forever Leveling BiS, Pawn or item level",
+  "/ag scoring auto | fmb | flb | pawn | own - what judges upgrades: ForeverMyBIS, Forever Leveling BiS, Pawn or AntiGrief's own weights",
   "/ag sound | screen | announce | minimap | tooltip | badge | friends - toggle",
   "/ag ignore <name> - never flag this player (again to undo); /ag ignore lists them",
   "/ag log - open the log window (filters, per-player totals)",
@@ -932,7 +993,7 @@ local EQUIP_COLOR = { no = "ffff4040", yes = "ff40ff40" }
 local EQUIP_TEXT = {
   no      = "hasn't equipped it %s after winning",
   yes     = "equipped it",
-  unknown = "couldn't be checked (out of inspect range, offline or left)",
+  unknown = "couldn't be checked (no inspect answer, offline or left)",
 }
 
 -- Groups log entries (stored newest first) into drops, oldest first. Entries
@@ -1165,9 +1226,8 @@ SlashCmdList.ANTIGRIEF = function(input)
     local scanned, total, queued = Inspect.Status()
     Print(("%s | alerts at %s+ | scanned %d/%d, %d queued"):format(
       OnOff(ns.db.enabled), D.SEV_NAME[ns.db.minSeverity] or "?", scanned, total, queued))
-    Line(("sound %s, banner %s, announce %s, drop report %s, margin %s"):format(
-      OnOff(ns.db.sound), OnOff(ns.db.screen), OnOff(ns.db.announce), OnOff(ns.db.dropReport),
-      tostring(ns.db.upgradeMargin)))
+    Line(("sound %s, banner %s, announce %s, drop report %s"):format(
+      OnOff(ns.db.sound), OnOff(ns.db.screen), OnOff(ns.db.announce), OnOff(ns.db.dropReport)))
     Line("gear scoring: " .. ScoringStatus())
     Line(("tooltip lines %s, roll-window badge %s, skip friends/guild %s"):format(
       OnOff(ns.db.tooltip), OnOff(ns.db.lootBadge), OnOff(ns.db.skipFriends)))
@@ -1194,11 +1254,17 @@ SlashCmdList.ANTIGRIEF = function(input)
     if not who then Print("no group member named " .. rest); return end
     local name = who.name or rest
     if not who.items then Print(name .. " hasn't been scanned yet"); return end
-    Print(("%s (%s %d, spec ID %s):"):format(name, D.ClassName(who.class), who.level or 0, tostring(who.spec or "unknown")))
+    Print(("%s (%s %d, spec %s%s):"):format(name, D.ClassName(who.class), who.level or 0,
+      D.SPEC_NAME[who.spec] or (who.spec and "ID " .. who.spec) or "unknown", who.talents and ", talents " .. who.talents or ""))
     for _, slot in ipairs(D.INSPECT_SLOTS) do
       local link = who.items[slot]
-      if link then Line(("%d: %s (ilvl %s)"):format(slot, link, tostring(Rules.ItemLevelOf(link) or "?"))) end
+      if link then
+        local score = Rules.WornScore(link, who, slot)
+        Line(("%d: %s (%s)"):format(slot, link, score and ("score %.1f"):format(score) or "not scored"))
+      end
     end
+    Line(("scored by %s%s"):format(Rules.SCORER_LABEL[Rules.ActiveScorer()],
+      not (who.spec and D.SPEC_NAME[who.spec]) and ", the best of their class's specs" or ""))
 
   elseif cmd == "test" then
     local link = ExtractItemLink(rest)
@@ -1210,22 +1276,13 @@ SlashCmdList.ANTIGRIEF = function(input)
       for _, f in ipairs(r.findings) do Line(("[%s] %s"):format(D.SEV_NAME[f.sev], f.text)) end
     end
 
+  elseif cmd == "pretend" then Pretend(rest)
+
   elseif cmd == "sev" then
     local n = tonumber(rest)
     if n and D.SEV_NAME[n] then
       ns.db.minSeverity = n; Print("alerts at " .. D.SEV_NAME[n] .. "+"); Changed("minSeverity")
     else Print("usage: /ag sev 1-3") end
-
-  elseif cmd == "margin" then
-    local n = tonumber(rest)
-    if n and n == n then -- not NaN
-      -- whole numbers within the options slider's range
-      local m = math.max(MARGIN_MIN, math.min(MARGIN_MAX, math.floor(n + 0.5)))
-      ns.db.upgradeMargin = m
-      Print(("upgrade margin %d item levels%s"):format(m,
-        (m ~= n) and (" (allowed %d-%d)"):format(MARGIN_MIN, MARGIN_MAX) or ""))
-      Changed("upgradeMargin")
-    else Print(("usage: /ag margin <%d-%d>"):format(MARGIN_MIN, MARGIN_MAX)) end
 
   elseif cmd == "sound" then Toggle("sound", "Sound")
   elseif cmd == "screen" then Toggle("screen", "Banner")
@@ -1237,7 +1294,7 @@ SlashCmdList.ANTIGRIEF = function(input)
       ns.db.scorer = choice
       Changed("scorer")
     elseif rest ~= "" then
-      Print("usage: /ag scoring auto | fmb | flb | pawn | ilvl")
+      Print("usage: /ag scoring auto | fmb | flb | pawn | own")
       return
     end
     Print("gear scoring: " .. ScoringStatus())
@@ -1298,8 +1355,8 @@ local function LoadSettings()
   if type(AntiGriefDB) ~= "table" then AntiGriefDB = {} end
   local db = AntiGriefDB
   -- 1.2.1's Pawn switch (or a 1.3.0 test build's ForeverMyBIS switch)
-  -- turned off: keep judging by item level
-  if db.scorer == nil and (db.usePawn == false or db.useFMB == false) then db.scorer = Rules.SCORER_ILVL end
+  -- turned off: keep judging without an addon
+  if db.scorer == nil and (db.usePawn == false or db.useFMB == false) then db.scorer = Rules.SCORER_OWN end
   for k, v in pairs(DEFAULTS) do
     -- fill missing keys; replace only values of the wrong type (corrupt)
     if type(db[k]) ~= type(v) then db[k] = (type(v) == "table") and {} or v end
@@ -1307,11 +1364,6 @@ local function LoadSettings()
   for _, k in ipairs(RETIRED_KEYS) do db[k] = nil end
   if not D.SEV_NAME[db.minSeverity] then db.minSeverity = DEFAULTS.minSeverity end
   if not Rules.SCORER_NAME[db.scorer] then db.scorer = DEFAULTS.scorer end
-  if db.upgradeMargin < MARGIN_MIN or db.upgradeMargin ~= db.upgradeMargin then
-    db.upgradeMargin = DEFAULTS.upgradeMargin -- corrupt
-  elseif db.upgradeMargin > MARGIN_MAX then
-    db.upgradeMargin = MARGIN_MAX            -- e.g. set by /ag margin before the cap
-  end
   if db.minimapAngle ~= db.minimapAngle or db.minimapAngle == math.huge or db.minimapAngle == -math.huge then
     db.minimapAngle = DEFAULTS.minimapAngle -- NaN or infinite
   end
@@ -1378,8 +1430,9 @@ frame:SetScript("OnEvent", function(self, event, ...)
     end
 
   elseif event == "START_LOOT_ROLL" then
-    -- someone may Need this: get unscanned or stale gear inspected now
-    if ns.db.enabled then Inspect.QueueGroup(false) end
+    -- someone may Need this: inspect everyone not yet scanned at a drop, and
+    -- stale gear. Before the report, which then ignores out-of-date specs.
+    if ns.db.enabled then Inspect.OnDrop() end
     OnStartLootRoll(...)
 
   elseif event == "CHAT_MSG_LOOT" then

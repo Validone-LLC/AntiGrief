@@ -31,8 +31,6 @@ local function HasSettingsAPI()
     and type(S.RegisterAddOnCategory) == "function"
     and type(S.RegisterAddOnSetting) == "function"
     and type(S.CreateCheckbox) == "function"
-    and type(S.CreateSlider) == "function"
-    and type(S.CreateSliderOptions) == "function"
     and type(S.CreateDropdown) == "function"
     and type(S.CreateControlTextContainer) == "function"
     and type(S.OpenToCategory) == "function"
@@ -40,7 +38,7 @@ end
 
 -- Controls, in display order. `default` also sets the setting's type
 -- (boolean or number), which must match the type stored in ns.db.
-local CHECKBOX, DROPDOWN, SLIDER = 1, 2, 3
+local CHECKBOX, DROPDOWN = 1, 2
 local CONTROLS = {
   { key = "enabled", kind = CHECKBOX, default = true, label = "Enabled",
     tooltip = "Watch Need rolls in your group and warn you about ones that don't fit." },
@@ -59,18 +57,15 @@ local CONTROLS = {
     tooltip = "Post each warning publicly to party, raid or instance chat, where everyone in the group can read it." },
   { key = "dropReport", kind = CHECKBOX, default = true, label = "Show fit report on new drops",
     tooltip = "When an item drops, print in chat which group members it suits." },
-  { key = "upgradeMargin", kind = SLIDER, default = 8, label = "Upgrade margin (item levels)",
-    min = 0, max = 30, step = 1,
-    tooltip = "How many item levels below someone's current gear a drop can be before their Need is flagged as not an upgrade." },
   { key = "scorer", kind = DROPDOWN, default = 1, label = "Gear scoring",
     tooltip = "What decides whether a Need is an upgrade for the roller, and whether an item is worth anything to their class.",
     choices = {
       -- values are saved: Forever Leveling BiS came later, so it's 5
-      { 1, "Automatic",       "ForeverMyBIS if it's installed, otherwise Forever Leveling BiS, otherwise Pawn, otherwise item level." },
-      { 2, "ForeverMyBIS",    "Score by ForeverMyBIS for the roller's class, spec and level. Without the addon, item level is used." },
-      { 5, "Forever Leveling BiS", "Score by Forever Leveling BiS's stat weights for the roller's class, spec and level. Without the addon, item level is used." },
-      { 3, "Pawn",            "Score by Pawn's scales for the roller's class. Without the addon, item level is used." },
-      { 4, "Item level only", "Compare item levels against the upgrade margin. No scoring addon is used." },
+      { 1, "Automatic",       "ForeverMyBIS if it's installed, otherwise Forever Leveling BiS, otherwise Pawn, otherwise AntiGrief's own weights." },
+      { 2, "ForeverMyBIS",    "Score by ForeverMyBIS for the roller's class, spec and level. Without the addon, AntiGrief's own weights are used." },
+      { 5, "Forever Leveling BiS", "Score by Forever Leveling BiS's stat weights for the roller's class, spec and level. Without the addon, AntiGrief's own weights are used." },
+      { 3, "Pawn",            "Score by Pawn's scales for the roller's class. Without the addon, AntiGrief's own weights are used." },
+      { 4, "AntiGrief's own weights", "Score by AntiGrief's built-in stat weights for the roller's class, spec and level. Simpler than a scoring addon, so only clear downgrades are flagged." },
     } },
   { key = "skipFriends", kind = CHECKBOX, default = true, label = "Don't flag friends or guildmates",
     tooltip = "Never warn about Need rolls from your character friends or members of your guild. Use /ag ignore <name> for anyone else." },
@@ -105,24 +100,6 @@ local function BuildControl(cat, c, db)
       return container:GetData()
     end
     S.CreateDropdown(cat, setting, GetOptions, c.tooltip)
-  elseif c.kind == SLIDER then
-    local options = S.CreateSliderOptions(c.min, c.max, c.step)
-    local label = MinimalSliderWithSteppersMixin and MinimalSliderWithSteppersMixin.Label
-    if label and label.Right and options.SetLabelFormatter then
-      options:SetLabelFormatter(label.Right, function(value)
-        return tostring(math.floor(value + 0.5))
-      end)
-    end
-    S.CreateSlider(cat, setting, options, c.tooltip)
-    -- Keep the saved value a whole number even if the slider reports a
-    -- fraction. Written straight to the table; the setting reads it live.
-    if setting.SetValueChangedCallback then
-      setting:SetValueChangedCallback(function(_, value)
-        if type(value) == "number" and value ~= math.floor(value) and ns.db then
-          ns.db[c.key] = math.floor(value + 0.5)
-        end
-      end)
-    end
   end
 end
 
