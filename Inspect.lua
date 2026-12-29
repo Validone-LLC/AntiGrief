@@ -9,7 +9,8 @@ local REQUEST_GAP = 1.5   -- seconds between inspect requests
 local TIMEOUT     = 4     -- give up on a request after this long
 local STALE_AFTER = 600   -- re-inspect cached gear older than this
 local RETRY_AFTER = 8     -- wait before retrying someone who couldn't be inspected
-local LINK_RETRY  = 0.6   -- re-read slots whose links weren't cached yet
+local LINK_RETRY  = 0.6   -- wait between reads while gear is still loading
+local READ_TRIES  = 5     -- re-reads before taking the gear as it is (stay under TIMEOUT)
 local EMPTY_TRIES = 3     -- inspects that found no gear at all before it's believed
 
 Inspect.cache = {}        -- guid -> { guid, name, class, level, spec, talents, items = { [slot] = link }, ids = { [slot] = itemID }, time }
@@ -23,8 +24,9 @@ local emptyReads = {} -- guid -> inspects in a row that found no gear
 -- guid -> nil: no drop since they joined; a time: a drop came then and they
 -- still need an inspect requested after it; true: done.
 local dropScan = {}
--- The request in flight: { guid, unit, t, retry }. While `retry` is set we
--- are waiting to re-read uncached links and must not start another inspect.
+-- The request in flight: { guid, unit, t, asked, retry }. `asked` is when it was
+-- sent, `t` when the current wait began. While `retry` is set we
+-- are re-reading gear that is still loading and must not start another inspect.
 local pending
 local lastRequest = 0
 
@@ -135,7 +137,7 @@ function Inspect.OnDrop()
     if guid and dropScan[guid] ~= true then
       dropScan[guid] = dropScan[guid] or now
       -- a request already in flight counts only if it was made after the drop
-      if not (pending and pending.guid == guid and pending.t >= dropScan[guid]) then
+      if not (pending and pending.guid == guid and pending.asked >= dropScan[guid]) then
         Inspect.Queue(guid, true)
       end
     end
@@ -205,40 +207,40 @@ local function InRange(unit)
   return true -- can't tell
 end
 
--- Item IDs are read even when the link isn't cached yet, so "is X equipped"
--- can be answered from the first read.
+-- Read every slot into `entry` (item IDs even when the link isn't cached yet).
+-- Only ever adds: a slot that reads empty later doesn't undo an earlier read.
+-- Returns the number of items seen, and whether they have all loaded.
 local function ReadItems(unit, entry)
-  local missing = 0
+  local seen, loaded = 0, true
   for _, slot in ipairs(D.INSPECT_SLOTS) do
     local link = GetInventoryItemLink(unit, slot)
     local id = GetInventoryItemID and GetInventoryItemID(unit, slot)
     if not id and link then id = tonumber(link:match("item:(%d+)")) end
-    entry.ids[slot] = id
-    -- have its level and stats ready before it's compared with a drop
-    if id and not D.GetItemInfo(id) and C_Item and C_Item.RequestLoadItemDataByID then
-      pcall(C_Item.RequestLoadItemDataByID, id)
-    end
-    if link then
-      entry.items[slot] = link
-    elseif id then
-      missing = missing + 1 -- item exists, link not cached yet
+    entry.ids[slot] = id or entry.ids[slot]
+    entry.items[slot] = link or entry.items[slot]
+    id = entry.ids[slot]
+    if id then
+      seen = seen + 1
+      if not entry.items[slot] then loaded = false end
+      -- have its level and stats ready before it's compared with a drop
+      if not D.GetItemInfo(id) then
+        loaded = false
+        if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+      end
     end
   end
-  return missing
+  return seen, loaded
 end
 
 function Inspect.Pump()
   local now = GetTime()
   if pending then
     if now - pending.t < TIMEOUT then return end
-    -- No answer in time: retry later (a timed-out link re-read needs no retry,
-    -- the entry is already cached)
-    local g, wasRetry = pending.guid, pending.retry
+    -- No answer in time: retry later
+    local g = pending.guid
     pending = nil
-    if not wasRetry then
-      notBefore[g] = now + RETRY_AFTER
-      Inspect.Queue(g, true)
-    end
+    notBefore[g] = now + RETRY_AFTER
+    Inspect.Queue(g, true)
   end
   if #queue == 0 or (now - lastRequest) < REQUEST_GAP then return end
   if InCombatLockdown() or BlizzardInspectOpen() then return end
@@ -252,7 +254,7 @@ function Inspect.Pump()
       queued[guid] = nil
       local unit = ns.UnitForGUID(guid)
       if unit and UnitIsConnected(unit) and CanInspect(unit) then
-        pending = { guid = guid, unit = unit, t = now }
+        pending = { guid = guid, unit = unit, t = now, asked = now }
         lastRequest = now
         NotifyInspect(unit)
       elseif unit then
@@ -278,7 +280,7 @@ function Inspect.OnInspectReady(guid)
   -- by talents first (Forever has no spec IDs of its own); nil when unknown
   local talentSpec, talents = D.InspectTalents(entry.class)
   entry.spec, entry.talents = talentSpec or D.InspectSpecID(unit), talents
-  local missing = ReadItems(unit, entry)
+  local seen, loaded = ReadItems(unit, entry)
   -- Nothing at all in any slot: the inspect data was cleared or replaced
   -- under us (another addon's inspect, out of range). Caching it would make
   -- the upgrade check see empty slots and the equip check a false "not
@@ -296,24 +298,42 @@ function Inspect.OnInspectReady(guid)
     end
   end
   emptyReads[guid] = nil
-  Inspect.cache[guid] = entry
-  if Inspect.AwaitingDropScan(guid) and pending.t >= dropScan[guid] then dropScan[guid] = true end
   notBefore[guid] = nil
-  if Inspect.onScan then pcall(Inspect.onScan, guid, entry) end
 
-  if missing > 0 and C_Timer and C_Timer.After then
-    -- Hold the queue until the re-read is done, so a new NotifyInspect
-    -- doesn't replace this player's inspect data under us.
-    local hold = { guid = guid, unit = unit, t = GetTime(), retry = true }
-    pending = hold
-    C_Timer.After(LINK_RETRY, function()
-      if pending ~= hold then return end -- timed out or pruned meanwhile
-      pending = nil
-      if Inspect.cache[guid] == entry and GUID(unit) == guid then ReadItems(unit, entry) end
-      if not BlizzardInspectOpen() then ClearInspectPlayer() end
-    end)
-  else
+  -- Right after a login the game sends gear in pieces: links, item details or
+  -- whole slots can be missing from the first read. The entry replaces the
+  -- cached one only once it's complete, so a half-read player is never taken
+  -- as having empty slots.
+  local requestedAt, stored = pending.asked, false
+  local function Store()
+    if stored then return end
+    stored = true
+    Inspect.cache[guid] = entry
+    if Inspect.AwaitingDropScan(guid) and requestedAt >= dropScan[guid] then dropScan[guid] = true end
+    if Inspect.onScan then pcall(Inspect.onScan, guid, entry) end
+  end
+  if loaded then Store() end
+
+  -- Keep reading until two reads in a row agree. Holds the queue meanwhile, so
+  -- a new NotifyInspect doesn't replace this player's inspect data under us.
+  local hold = { guid = guid, unit = unit, t = GetTime(), asked = requestedAt, retry = true }
+  pending = hold
+  local function Reread(try)
+    if pending ~= hold then return end -- timed out or pruned meanwhile
+    local before = seen
+    if GUID(unit) ~= guid then unit = ns.UnitForGUID(guid) end
+    if unit then seen, loaded = ReadItems(unit, entry) end
+    if unit and not (loaded and seen == before) and try < READ_TRIES then
+      C_Timer.After(LINK_RETRY, function() Reread(try + 1) end)
+      return
+    end
     pending = nil
+    -- a link that never came: the plain item is better than an empty slot
+    for slot, id in pairs(entry.ids) do
+      if not entry.items[slot] then entry.items[slot] = select(2, D.GetItemInfo(id)) end
+    end
+    if unit then Store() end
     if not BlizzardInspectOpen() then ClearInspectPlayer() end
   end
+  C_Timer.After(LINK_RETRY, function() Reread(1) end)
 end

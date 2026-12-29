@@ -737,6 +737,7 @@ test("inspect: queue, NotifyInspect, INSPECT_READY caches gear", function()
   ok(c, "cached")
   eq(c.items[16], I.spellDagger, "main hand")
   eq(c.spec, 71, "spec")
+  S.advance(0.7) -- the check read
   eq(S.cleared, 1, "ClearInspectPlayer")
   local scanned, total, queued = ns.Inspect.Status()
   eq(scanned, 1, "scanned"); eq(total, 1, "total"); eq(queued, 0, "queued")
@@ -783,7 +784,7 @@ test("inspect: late links re-read after 0.6 s and queue held meanwhile", functio
   S.advance(1.4)                         -- answer arrives late (t = 1001.9)
   S.units.party1.linksReadyAt = S.now + 0.5
   S.fire("INSPECT_READY", GUID.bob)
-  eq(ns.Inspect.cache[GUID.bob].items[16], nil, "link not ready yet")
+  eq(ns.Inspect.cache[GUID.bob], nil, "link not ready yet: not stored")
   eq(S.cleared, 0, "not cleared yet")
   S.advance(0.1)                         -- 1002.0: gap passed, but retry pending
   eq(#S.notified, 1, "queue held during re-read")
@@ -845,6 +846,7 @@ test("inspect: an open InspectFrame isn't cleared under the player", function()
   S.inspectFrameShown = true -- player opened Inspect while our request was out
   S.fire("INSPECT_READY", GUID.bob)
   ok(ns.Inspect.cache[GUID.bob], "still cached")
+  S.advance(0.7)
   eq(S.cleared, 0, "ClearInspectPlayer not called while the window is open")
 end)
 
@@ -2725,6 +2727,7 @@ test("announce: links in the reason become plain names, and the message fits in 
   S.units.party1.items[5] = I.plateChest
   ns.Inspect.Queue(GUID.bob, true)
   scanBob()
+  S.advance(1) -- scan finished
   ns.db.announce, ns.db.upgradeMargin = true, 5
   S.fire("CHAT_MSG_LOOT", NEED("Bob", I.plateChestBoE))
   eq(#S.sent, 1, "sent")
@@ -2776,6 +2779,43 @@ test("inspect: players far away are inspected too, but an empty read there is ne
   end
   ok(ns.Inspect.Who("party1").items[1], "last known gear kept")
   S.units.party1.items = worn
+end)
+
+test("inspect: gear that arrives in pieces is read until complete; the old scan stays meanwhile", function()
+  party()
+  scanBob()
+  S.advance(2)
+  local full = S.units.party1.items
+  local new = { [1] = I.clothHelm63, [5] = I.plateChest, [16] = I.spellDagger }
+  ns.Inspect.Queue(GUID.bob, true)
+  S.advance(0.5)
+  local slow = S.AddItem { id = 3110, name = "Slow Boots", classID = ARMOR, subclassID = PLATE, subType = "Plate",
+    equipLoc = "INVTYPE_FEET", ilvl = 40, minLevel = 30, stats = {}, uncached = true }
+  S.units.party1.items = { [8] = slow }
+  S.fire("INSPECT_READY", GUID.bob)
+  eq(ns.Inspect.Who("party1").items[16], full[16], "partial read not used")
+  eq(ns.Inspect.Who("party1").items[8], nil, "nothing of it")
+  S.advance(0.4)
+  new[8] = slow
+  S.units.party1.items = new -- the rest shows up
+  S.advance(1.5)
+  local worn = ns.Inspect.Who("party1").items
+  for slot, link in pairs(new) do eq(worn[slot], link, "slot " .. slot) end
+  eq(S.cleared, 2, "then the inspect is released")
+end)
+
+test("inspect: an item that never loads doesn't block the scan", function()
+  party()
+  S.units.party1.items = { [1] = I.clothHelm63, [8] = S.AddItem { id = 3111, name = "Ghost Boots", classID = ARMOR,
+    subclassID = PLATE, subType = "Plate", equipLoc = "INVTYPE_FEET", ilvl = 40, minLevel = 30, stats = {},
+    uncached = true, neverCache = true } }
+  S.advance(0.5)
+  S.fire("INSPECT_READY", GUID.bob)
+  S.advance(2.5)
+  eq(ns.Inspect.cache[GUID.bob], nil, "still trying")
+  S.advance(1)
+  ok(ns.Inspect.cache[GUID.bob], "taken as it is after 3 s")
+  eq(#S.notified, 1, "without asking again")
 end)
 
 test("inspect: paused while the talent frame shows someone else's talents", function()
@@ -3347,7 +3387,8 @@ test("scan on Need: worn items whose details aren't loaded are requested, then c
   S.units.party1.items[1] = S.AddItem { id = 3101, name = "Unseen Cowl", classID = ARMOR, subclassID = CLOTH, subType = "Cloth",
     equipLoc = "INVTYPE_HEAD", ilvl = 63, minLevel = 58, stats = { ITEM_MOD_INTELLECT_SHORT = 20 }, uncached = true }
   S.fire("CHAT_MSG_LOOT", NEED("Bob", I.clothHelm52))
-  scanBob()
+  S.advance(0.5)
+  S.fire("INSPECT_READY", GUID.bob)
   eq(S.chatCount("rolled Need on"), 0, "waits for the cowl's details")
   S.advance(1)
   eq(S.chatCount("not an upgrade: item level 52 vs their"), 1, "compared once loaded")
@@ -3399,28 +3440,28 @@ test("drop scan: only members not yet scanned at a drop; rejoining starts over",
   party()
   scanBob()
   S.fire("START_LOOT_ROLL", 1)
-  S.advance(2)
+  S.advance(3)
   S.fire("INSPECT_READY", GUID.bob)
   local ann = { guid = GUID.ann, name = "Ann", class = "PRIEST", level = 60, items = { [1] = I.clothHelm63 } }
   party({ party2 = ann })
-  S.advance(2)
+  S.advance(3)
   S.fire("INSPECT_READY", GUID.ann)
-  S.advance(2)
+  S.advance(3)
   local n = #S.notified
   S.fire("START_LOOT_ROLL", 2)
-  S.advance(2)
+  S.advance(3)
   S.fire("INSPECT_READY", GUID.ann)
   S.advance(5)
   eq(#S.notified, n + 1, "one inspect")
   eq(S.notified[n + 1], "party2", "the new member")
   party()
   party({ party2 = ann })
-  S.advance(2)
+  S.advance(3)
   S.fire("INSPECT_READY", GUID.ann)
-  S.advance(2)
+  S.advance(3)
   n = #S.notified
   S.fire("START_LOOT_ROLL", 3)
-  S.advance(2)
+  S.advance(3)
   eq(#S.notified, n + 1, "Ann left and came back: scanned again")
   eq(S.notified[n + 1], "party2", "only her")
 end)
