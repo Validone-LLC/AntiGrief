@@ -38,7 +38,7 @@ To decide whether a Need is an upgrade for the player rolling, AntiGrief can use
 
 The **Gear scoring** option picks one. Automatic, the default, uses ForeverMyBIS if it's installed, then Forever Leveling BiS, then Pawn, then item level. If the addon you pick isn't installed, item level is used.
 
-With ForeverMyBIS or Forever Leveling BiS, the roller's spec is used when their gear scan shows it: at least 10 talent points, more than half of them in one tree. Feral druids are judged as both cat and bear. Otherwise every spec of their class is tried, and the item only counts as worse if it's worse for all of them. Pawn always tries every scale for the class. An item worth nothing to any of them is flagged too. With ForeverMyBIS and Forever Leveling BiS, trinkets, relics and items with only armor or weapon damage are never flagged this way.
+With ForeverMyBIS or Forever Leveling BiS, the roller's spec is used when their gear scan shows it: at least 10 talent points, more than half of them in one tree. Everyone is scanned again at the first drop after they join, in case they changed spec. Feral druids are judged as both cat and bear. Otherwise every spec of their class is tried, and the item only counts as worse if it's worse for all of them. Pawn always tries every scale for the class. An item worth nothing to any of them is flagged too. With ForeverMyBIS and Forever Leveling BiS, trinkets, relics and items with only armor or weapon damage are never flagged this way.
 
 Your own ForeverMyBIS settings (custom weights, talents, tank list) aren't used to judge other players. A weight profile you made in Forever Leveling BiS for their spec still is.
 

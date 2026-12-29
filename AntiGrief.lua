@@ -501,7 +501,8 @@ end
 -- links weren't cached yet, wait for Inspect's re-read of them first.
 local function OnScanNeeds(guid, entry)
   local list = scanWaits[guid]
-  if not list then return end
+  -- an inspect requested before the drop doesn't settle it; the next one will
+  if not list or Inspect.AwaitingDropScan(guid) then return end
   scanWaits[guid] = nil
   local function run()
     for _, w in ipairs(list) do Judge(w.name, w.link, LOAD_RETRIES, true) end
@@ -531,10 +532,14 @@ function Judge(name, link, attempt, final)
   -- only need GetItemInfoInstant; stat and upgrade data stay nil)
   local who = Inspect.Who(unit)
   if not who then return end
+  local wantsScan = not final and WantsScan(who, link)
+  -- A new scan is coming: gear from before the drop may be another spec's set,
+  -- so only what's wrong for the class whatever they wear alerts right away
+  if wantsScan and Inspect.AwaitingDropScan(who.guid) then who.items, who.scanned = nil, nil end
   local findings, maxSev = Rules.Evaluate(link, who)
   if not findings then return end
   local notify = maxSev >= (ns.db.minSeverity or 2)
-  if not notify and not final and WantsScan(who, link) then
+  if not notify and wantsScan then
     WaitForScan(who, name, link)
     return
   end
@@ -1379,8 +1384,9 @@ frame:SetScript("OnEvent", function(self, event, ...)
     end
 
   elseif event == "START_LOOT_ROLL" then
-    -- someone may Need this: get unscanned or stale gear inspected now
-    if ns.db.enabled then Inspect.QueueGroup(false) end
+    -- someone may Need this: inspect everyone not yet scanned at a drop, and
+    -- stale gear. Before the report, which then ignores out-of-date specs.
+    if ns.db.enabled then Inspect.OnDrop() end
     OnStartLootRoll(...)
 
   elseif event == "CHAT_MSG_LOOT" then

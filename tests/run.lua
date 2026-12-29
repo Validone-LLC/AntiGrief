@@ -3323,6 +3323,117 @@ test("scan on Need: fresh gear isn't re-inspected; a roll window refreshes stale
   eq(#S.notified, n + 1, "stale Bob re-inspected when the roll window opened")
 end)
 
+-- Scan at the first drop ---------------------------------------------------------
+
+-- Bob as a druid, scanned on joining with the given talents
+local function joinAs(points)
+  party()
+  S.units.party1.class = "DRUID"
+  S.talents = points
+  scanBob()
+end
+
+test("drop scan: a spec switched after joining is picked up at the first drop", function()
+  joinAs({ 0, 40, 11 })
+  eq(ns.Inspect.Who("party1").spec, 103, "Feral on joining")
+  S.talents = { 0, 11, 40 }
+  S.advance(5)
+  local n = #S.notified
+  S.fire("START_LOOT_ROLL", 1)
+  eq(ns.Inspect.Who("party1").spec, nil, "the old spec isn't used while the new scan is due")
+  ok(ns.Inspect.Who("party1").items, "their gear still is")
+  S.advance(0.5)
+  eq(#S.notified, n + 1, "inspected again although the first scan is fresh")
+  S.fire("INSPECT_READY", GUID.bob)
+  eq(ns.Inspect.Who("party1").spec, 105, "Restoration")
+  S.advance(5)
+  S.fire("START_LOOT_ROLL", 2)
+  S.advance(5)
+  eq(#S.notified, n + 1, "the second drop doesn't scan again")
+end)
+
+test("drop scan: only members not yet scanned at a drop; rejoining starts over", function()
+  party()
+  scanBob()
+  S.fire("START_LOOT_ROLL", 1)
+  S.advance(2)
+  S.fire("INSPECT_READY", GUID.bob)
+  local ann = { guid = GUID.ann, name = "Ann", class = "PRIEST", level = 60, items = { [1] = I.clothHelm63 } }
+  party({ party2 = ann })
+  S.advance(2)
+  S.fire("INSPECT_READY", GUID.ann)
+  S.advance(2)
+  local n = #S.notified
+  S.fire("START_LOOT_ROLL", 2)
+  S.advance(2)
+  S.fire("INSPECT_READY", GUID.ann)
+  S.advance(5)
+  eq(#S.notified, n + 1, "one inspect")
+  eq(S.notified[n + 1], "party2", "the new member")
+  party()
+  party({ party2 = ann })
+  S.advance(2)
+  S.fire("INSPECT_READY", GUID.ann)
+  S.advance(2)
+  n = #S.notified
+  S.fire("START_LOOT_ROLL", 3)
+  S.advance(2)
+  eq(#S.notified, n + 1, "Ann left and came back: scanned again")
+  eq(S.notified[n + 1], "party2", "only her")
+end)
+
+test("drop scan: out of range or no answer keeps trying", function()
+  joinAs({ 0, 40, 11 })
+  S.units.party1.far = true
+  S.advance(2)
+  local n = #S.notified
+  S.fire("START_LOOT_ROLL", 1)
+  S.advance(3)
+  eq(#S.notified, n, "out of range")
+  S.units.party1.far = nil
+  S.advance(7)
+  eq(#S.notified, n + 1, "inspected once back in range")
+  ok(ns.Inspect.AwaitingDropScan(GUID.bob), "no answer yet")
+  S.advance(12)
+  eq(#S.notified, n + 2, "asked again after the timeout")
+  S.fire("INSPECT_READY", GUID.bob)
+  ok(not ns.Inspect.AwaitingDropScan(GUID.bob), "done")
+end)
+
+test("drop scan: a Need waits for it; an inspect from before the drop doesn't count", function()
+  party()
+  S.units.party1.class = "MAGE" -- wears a 63 cowl
+  scanBob()
+  S.advance(2)
+  ns.Inspect.Queue(GUID.bob, true)
+  S.advance(0.5) -- in flight when the item drops
+  S.advance(0.1)
+  S.fire("START_LOOT_ROLL", 1)
+  S.fire("CHAT_MSG_LOOT", NEED("Bob", I.clothHelm52))
+  eq(S.chatCount("rolled Need on"), 0, "not judged on the gear from joining")
+  S.fire("INSPECT_READY", GUID.bob)
+  eq(S.chatCount("rolled Need on"), 0, "nor on the inspect requested before the drop")
+  S.units.party1.items = { [16] = I.spellDagger } -- took the cowl off
+  S.advance(2)
+  S.fire("INSPECT_READY", GUID.bob)
+  ok(not ns.Inspect.AwaitingDropScan(GUID.bob), "scanned")
+  S.advance(11)
+  eq(S.chatCount("rolled Need on"), 0, "fits the gear they wear now")
+end)
+
+test("drop scan: a Need is judged after 10 s if the new scan can't be made", function()
+  party()
+  S.units.party1.class = "MAGE"
+  scanBob()
+  S.units.party1.far = true
+  S.fire("START_LOOT_ROLL", 1)
+  S.fire("CHAT_MSG_LOOT", NEED("Bob", I.clothHelm52))
+  S.advance(9.5)
+  eq(S.chatCount("rolled Need on"), 0, "held")
+  S.advance(0.5)
+  eq(S.chatCount("not an upgrade: item level 52 vs their"), 1, "judged on the last known gear")
+end)
+
 test("minimap: dragging moves it round the edge and saves the angle", function()
   local b = mmButton()
   b.scripts.OnDragStart(b)

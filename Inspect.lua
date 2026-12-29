@@ -18,6 +18,11 @@ Inspect.cache = {}        -- guid -> { guid, name, class, level, spec, talents, 
 Inspect.onScan = nil
 local queue, queued, notBefore = {}, {}, {}
 local emptyReads = {} -- guid -> inspects in a row that found no gear
+-- The drop scan: a member may join in one spec and switch before the first
+-- boss, so everyone is inspected again at the first drop after they join.
+-- guid -> nil: no drop since they joined; a time: a drop came then and they
+-- still need an inspect requested after it; true: done.
+local dropScan = {}
 -- The request in flight: { guid, unit, t, retry }. While `retry` is set we
 -- are waiting to re-read uncached links and must not start another inspect.
 local pending
@@ -64,6 +69,11 @@ local function Basic(unit)
   }
 end
 
+-- True from the first drop after they joined until the scan it asked for is in
+function Inspect.AwaitingDropScan(guid)
+  return type(dropScan[guid]) == "number"
+end
+
 -- Everything known about a unit: class/level always, gear if scanned.
 -- Returns a new table each call; `items` is shared with the cache, so
 -- callers must replace it rather than mutate it.
@@ -74,17 +84,21 @@ function Inspect.Who(unit)
   local c = Inspect.cache[guid]
   if c then
     who.items, who.scanned = c.items, c.time
-    who.spec, who.talents = who.spec or c.spec, c.talents
+    -- a spec seen before the drop may be out of date: unknown until re-scanned
+    if not Inspect.AwaitingDropScan(guid) then
+      who.spec, who.talents = who.spec or c.spec, c.talents
+    end
   end
   return who
 end
 
 Inspect.STALE_AFTER, Inspect.LINK_RETRY = STALE_AFTER, LINK_RETRY
 
--- True when a cache entry is missing or older than STALE_AFTER
+-- True when a cache entry is missing, older than STALE_AFTER, or from before
+-- the drop that asked for a new one
 function Inspect.IsStale(guid)
   local c = guid and Inspect.cache[guid]
-  return not c or (GetTime() - c.time) >= STALE_AFTER
+  return not c or Inspect.AwaitingDropScan(guid) or (GetTime() - c.time) >= STALE_AFTER
 end
 
 -- `urgent` puts them at the front of the queue (moving them there if they
@@ -109,6 +123,24 @@ function Inspect.QueueGroup(force)
   for _, u in ipairs(ns.GroupUnits()) do
     if UnitIsPlayer(u) and not UnitIsUnit(u, "player") then Inspect.Queue(GUID(u), force) end
   end
+end
+
+-- An item dropped for a roll: inspect every member not yet scanned at a drop,
+-- however fresh their gear is, and anyone whose scan is simply old. Failed
+-- inspects (range, combat, no answer) stay queued until one succeeds.
+function Inspect.OnDrop()
+  local now = GetTime()
+  for _, u in ipairs(ns.GroupUnits()) do
+    local guid = UnitIsPlayer(u) and not UnitIsUnit(u, "player") and GUID(u)
+    if guid and dropScan[guid] ~= true then
+      dropScan[guid] = dropScan[guid] or now
+      -- a request already in flight counts only if it was made after the drop
+      if not (pending and pending.guid == guid and pending.t >= dropScan[guid]) then
+        Inspect.Queue(guid, true)
+      end
+    end
+  end
+  Inspect.QueueGroup(false)
 end
 
 -- Blizzard's own inspect in use: the inspect window, or the talent frame
@@ -141,6 +173,7 @@ function Inspect.Prune()
   DropMissing(Inspect.cache, keep)
   DropMissing(notBefore, keep)
   DropMissing(emptyReads, keep)
+  DropMissing(dropScan, keep) -- someone who rejoins starts over
   for i = #queue, 1, -1 do
     local g = queue[i]
     if not keep[g] then queued[g] = nil; table.remove(queue, i) end
@@ -256,6 +289,7 @@ function Inspect.OnInspectReady(guid)
   end
   emptyReads[guid] = nil
   Inspect.cache[guid] = entry
+  if Inspect.AwaitingDropScan(guid) and pending.t >= dropScan[guid] then dropScan[guid] = true end
   notBefore[guid] = nil
   if Inspect.onScan then pcall(Inspect.onScan, guid, entry) end
 
