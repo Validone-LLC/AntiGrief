@@ -3,13 +3,17 @@
 --
 -- Uses FMB's own ScoreLink(link, slotKey, specId): the score its Loadouts and
 -- tooltips rank items by, bare (enchants never count). FMB scores for the
--- player at the player's level, so each call here sets two of FMB's state
--- fields and puts them back afterwards:
+-- player at the player's level, so each call here sets these and puts them
+-- back afterwards:
 --   state.scoreLevel = the roller's level (60 and up: the level 60 weights)
 --   state.browsing   = true, so Hit and Defense count at the list's rate
 --                      instead of against *your* character's Hit, Defense
 --                      and worn gear (ns.HitRule / ns.DefenseRule return nil)
--- Verified against ForeverMyBIS 0.2.78 (Score.lua, Data/Specs.lua).
+--   fmbView = true, FMB's own switch for scoring another player: *your*
+--                      weights, talents, race and dungeon Hit stay out
+--   db.tankSurvival, db.tankThreat = off, so tanks are judged by the default
+--                      list, not the one *you* picked (fmbView leaves these)
+-- Verified against ForeverMyBIS 0.2.126 (Score.lua, Weights.lua, Inspect.lua).
 
 local _, ns = ...
 local Rules = ns.Rules
@@ -80,13 +84,17 @@ local function Score(f, link, slot, spec, level)
   local slotKey = SLOT_KEY[slot]
   if not (link and slotKey and spec) then return nil end
   local st = f.state
-  local oldLevel, oldBrowsing = st.scoreLevel, st.browsing
+  local db = type(f.db) == "table" and f.db or {}
+  local oldLevel, oldBrowsing, oldView = st.scoreLevel, st.browsing, f.fmbView
+  local oldSurvival, oldThreat = db.tankSurvival, db.tankThreat
   local maxLevel = (type(f.meta) == "table" and tonumber(f.meta.maxLevel)) or 60
   level = tonumber(level) or 0
   st.scoreLevel = (level >= maxLevel or level <= 0) and maxLevel or level
-  st.browsing = true
+  st.browsing, f.fmbView = true, true
+  db.tankSurvival, db.tankThreat = nil, nil
   local ok, v = pcall(f.ScoreLink, link, slotKey, spec)
-  st.scoreLevel, st.browsing = oldLevel, oldBrowsing
+  st.scoreLevel, st.browsing, f.fmbView = oldLevel, oldBrowsing, oldView
+  db.tankSurvival, db.tankThreat = oldSurvival, oldThreat
   if ok and type(v) == "number" then return v end
   return nil
 end

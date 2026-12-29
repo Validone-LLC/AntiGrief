@@ -40,7 +40,7 @@ The **Gear scoring** option picks one. Automatic, the default, uses ForeverMyBIS
 
 With ForeverMyBIS or Forever Leveling BiS, the roller's spec is used when the game reports it; otherwise every spec of their class is tried, and the item only counts as worse if it's worse for all of them. Pawn always tries every scale for the class. An item worth nothing to any of them is flagged too. With ForeverMyBIS and Forever Leveling BiS, trinkets, relics and items with only armor or weapon damage are never flagged this way.
 
-The scoring addon's own settings carry over to other players: for level 60 rollers, the custom stat weights and tank options you set in ForeverMyBIS; at any level, a weight profile you made in Forever Leveling BiS for their spec.
+Your own ForeverMyBIS settings (custom weights, talents, tank list) aren't used to judge other players. A weight profile you made in Forever Leveling BiS for their spec still is.
 
 Forever Leveling BiS only scores items for your own character, so AntiGrief takes its stat weights for the roller and adds up the item's stats, weapon DPS and speed itself. The result is close to its tooltip score but not identical: hit caps, set bonuses, item effects and racial bonuses aren't counted.
 

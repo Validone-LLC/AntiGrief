@@ -206,7 +206,7 @@ D.EFFECT_KEYWORDS = {
 D.STATS = {
   WARRIOR = { STR=true, AGI=true, AP=true, TANK=true },
   ROGUE   = { AGI=true, STR=true, AP=true },
-  HUNTER  = { AGI=true, AP=true, INT=true },
+  HUNTER  = { STR=true, AGI=true, AP=true, INT=true }, -- Strength: Survival fights in melee on Forever
   PALADIN = { STR=true, AGI=true, INT=true, CASTER=true, AP=true, TANK=true },
   SHAMAN  = { STR=true, AGI=true, INT=true, CASTER=true, AP=true, TANK=true },
   DRUID   = { STR=true, AGI=true, INT=true, CASTER=true, AP=true, TANK=true },
@@ -240,14 +240,15 @@ D.INSPECT_SLOTS = { 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, RANG
 -- (VgerCore.SpecsExist is false for build 16001), so the spec APIs may return
 -- 0 there; everything then falls back to D.STATS.
 local CASTER_SET = { INT=true, CASTER=true }
-local MELEE_SET  = { STR=true, AGI=true, AP=true }
+-- Ret and Enhancement also gain from Intellect and spell power on Forever
+local HYBRID_MELEE_SET = { STR=true, AGI=true, AP=true, INT=true, CASTER=true }
 local BEAR_SET   = { STR=true, AGI=true, AP=true, TANK=true }
 D.SPEC_STATS = {
   [65]  = CASTER_SET,                                   -- Paladin: Holy
   [66]  = { STR=true, AGI=true, AP=true, CASTER=true, TANK=true }, -- Paladin: Protection
-  [70]  = MELEE_SET,                                    -- Paladin: Retribution
+  [70]  = HYBRID_MELEE_SET,                             -- Paladin: Retribution
   [262] = CASTER_SET,                                   -- Shaman: Elemental
-  [263] = MELEE_SET,                                    -- Shaman: Enhancement
+  [263] = HYBRID_MELEE_SET,                             -- Shaman: Enhancement
   [264] = CASTER_SET,                                   -- Shaman: Restoration
   [102] = CASTER_SET,                                   -- Druid: Balance
   [103] = BEAR_SET,                                     -- Druid: Feral

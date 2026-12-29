@@ -51,8 +51,21 @@ local function SpecName(spec)
   return SPEC_NAME[spec] or (spec:sub(1, 1):upper() .. spec:sub(2))
 end
 
+-- Since API version 7 GetSpecs also lists builds. PvP builds (9) are left out:
+-- they pay for Stamina and armor by *your* Damage / Survival slider. So are
+-- end-game builds the roller is too low for, which keep level 60 weights.
+local function IsCandidate(a, classToken, spec, level)
+  if type(a.GetBuild) ~= "function" then return true end
+  local ok, build = pcall(a.GetBuild, classToken, spec)
+  if not ok or type(build) ~= "table" then return true end
+  if build.pvp then return false end
+  level = tonumber(level) or 0
+  if level <= 0 then level = MAX_LEVEL end
+  return level >= (tonumber(build.fromLevel) or 0)
+end
+
 -- Spec keys to judge a roller by: their own spec when known, else all of the class's
-local function SpecsFor(a, classToken, specID)
+local function SpecsFor(a, classToken, specID, level)
   if type(classToken) ~= "string" then return {} end
   local ok, list = pcall(a.GetSpecs, classToken)
   if not ok or type(list) ~= "table" then return {} end
@@ -62,11 +75,15 @@ local function SpecsFor(a, classToken, specID)
       if s == own then return { own } end
     end
   end
-  return list
+  local out = {}
+  for _, s in ipairs(list) do
+    if IsCandidate(a, classToken, s, level) then out[#out + 1] = s end
+  end
+  return out
 end
-Rules.FLBSpecsFor = function(classToken, specID)
+Rules.FLBSpecsFor = function(classToken, specID, level)
   local a = API()
-  return a and SpecsFor(a, classToken, specID) or {}
+  return a and SpecsFor(a, classToken, specID, level) or {}
 end
 
 -- Game stat keys (GetItemStats) -> the API's weight keys
@@ -98,6 +115,8 @@ local GAME_PCT = {
 -- Equip: lines with a percentage (English client; other languages fall back
 -- to GameStats' ratings, if any)
 local PCT_LINES = {
+  -- expertise, before dodge: "Reduces chance to be Dodged or Parried by 1.0%"
+  { "reduces chance to be dodged or parried by (%d+%.?%d*)%%", "expPct" },
   { "critical strike[^%d]*by (%d+)%%", "critPct" },
   { "chance to hit[^%d]*by (%d+)%%", "hitPct" },
   { "dodge[^%d]*by (%d+)%%", "dodgePct" },
@@ -227,7 +246,7 @@ function Rules.FLBBestScore(link, who, equipLoc)
   if not a or not who or NO_VALUE_SKIP[equipLoc] then return nil end
   local slots = D.SLOTS_FOR[equipLoc]
   if not slots or not HasRealStats(link) then return nil end
-  local specs = SpecsFor(a, who.class, who.spec)
+  local specs = SpecsFor(a, who.class, who.spec, who.level)
   local best
   for _, spec in ipairs(specs) do
     local v = Score(a, link, slots[1], who.class, spec, who.level)
@@ -249,7 +268,7 @@ function Rules.FLBUpgradeCheck(link, who, slots)
   for _, slot in ipairs(slots) do
     if not who.items[slot] then return nil end -- empty slot: always an upgrade
   end
-  local specs = SpecsFor(a, who.class, who.spec)
+  local specs = SpecsFor(a, who.class, who.spec, who.level)
   local bestDelta
   for _, spec in ipairs(specs) do
     for _, slot in ipairs(slots) do

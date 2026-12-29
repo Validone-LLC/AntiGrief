@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.2 (2026-12-29)
+
+For WoW: Forever 1.60.1. Existing settings and logs carry over.
+
+- Strength no longer counts as a stat that doesn't suit a Hunter. Survival fights in melee on Forever and uses it.
+- With ForeverMyBIS, other players are judged by its own numbers. Your custom weights, talents, race, dungeon Hit setting and tank list no longer affect their level 60 scores.
+- With Forever Leveling BiS, a roller whose spec isn't known is no longer tried as its PvP builds, or as end-game builds they're too low level for. Those made poor Needs look better than they were.
+- Forever Leveling BiS: expertise on gear is counted (English client).
+- Intellect and spell power now count as useful for Retribution Paladins and Enhancement Shamans when the game reports their spec.
+
 ## 1.3.1 (2026-12-11)
 
 For WoW: Forever 1.60.1. Existing settings and logs carry over.

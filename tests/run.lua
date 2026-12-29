@@ -2822,6 +2822,68 @@ test("fmb 0.2.78: bear druids are judged as druid-feral-tank; unknown druids try
   eq(#ns.Rules.FMBSpecsFor("DRUID", nil), 3, "the three trees")
 end)
 
+-- 1.3.2: ForeverMyBIS 0.2.126, Forever Leveling BiS API 9 ------------------------
+
+test("fmb 0.2.126: your own FMB setup stays out of other players' scores, and is restored", function()
+  local fmb = fakeFMB({})
+  fmb.db = { tankThreat = true, tankSurvival = false }
+  local seen
+  fmb.ScoreLink = function()
+    local db = fmb.db or {}
+    seen = { view = fmb.fmbView, threat = db.tankThreat, survival = db.tankSurvival }
+    if fmb.fail then error("boom") end
+    return 10
+  end
+  local function restored(when)
+    eq(fmb.fmbView, nil, "fmbView restored " .. when)
+    eq(fmb.db.tankThreat, true, "Threat list restored " .. when); eq(fmb.db.tankSurvival, false, "Survival list restored " .. when)
+  end
+  ns.Rules.FMBUpgradeCheck(I.plateChestBoE, bobChest(), { 5 })
+  eq(seen.view, true, "FMB's own numbers"); eq(seen.threat, nil, "not your Threat list"); eq(seen.survival, nil, "default list")
+  restored("after a score")
+  fmb.fail = true
+  ns.Rules.FMBUpgradeCheck(I.plateChestBoE, bobChest(), { 5 })
+  restored("after an error")
+  fmb.fail, fmb.db = nil, nil -- before FMB's saved variables load
+  eq(ns.Rules.FMBUpgradeCheck(I.plateChestBoE, bobChest(), { 5 }), 0, "no db: still scores")
+end)
+
+test("flb api 9: PvP builds, and end-game builds above the roller's level, aren't tried", function()
+  local a = fakeFLB({})
+  a.version = 9
+  a.GetSpecs = function() return { "retribution", "shockadin", "retributionpvp", "combatvenom" } end
+  local builds = { shockadin = { parent = "retribution", fromLevel = 30 }, combatvenom = { parent = "combat", fromLevel = 60 },
+    retributionpvp = { parent = "retribution", fromLevel = 60, pvp = true } }
+  a.GetBuild = function(_, spec) return builds[spec] end
+  local function specs(level, id) return table.concat(ns.Rules.FLBSpecsFor("PALADIN", id, level), ",") end
+  eq(specs(20), "retribution", "level 20"); eq(specs(30), "retribution,shockadin", "level 30")
+  eq(specs(60), "retribution,shockadin,combatvenom", "level 60: no PvP build")
+  eq(specs(0), "retribution,shockadin,combatvenom", "unknown level counts as 60")
+  eq(specs(20, 70), "retribution", "a known spec is judged alone")
+  a.GetBuild = function() error("boom") end
+  eq(#ns.Rules.FLBSpecsFor("PALADIN", nil, 60), 4, "GetBuild error: all listed")
+end)
+
+test("flb: expertise is scored per 1%, not read as dodge", function()
+  fakeFLB(sameFor("WARRIOR", { expPct = 10, dodgePct = 1000 }))
+  local helm = S.AddItem { id = 3201, name = "Keen Helm", classID = ARMOR, subclassID = 4, subType = "Plate",
+    equipLoc = "INVTYPE_HEAD", ilvl = 60, minLevel = 55, stats = { ITEM_MOD_STRENGTH_SHORT = 1 },
+    effects = { "Equip: Reduces chance to be Dodged or Parried by 1.5%." } }
+  eq(ns.Rules.FLBBestScore(helm, { class = "WARRIOR", level = 60 }, "INVTYPE_HEAD"), 15, "1.5 x 10")
+end)
+
+test("stats: Strength suits a Hunter; Intellect suits Retribution and Enhancement, not Fury", function()
+  local U = ns.Data.StatsFor
+  eq(U("HUNTER").STR, true, "hunter Strength"); eq(U("HUNTER").CASTER, nil, "still no spell power for hunters")
+  for _, c in ipairs({ { "PALADIN", 70 }, { "SHAMAN", 263 } }) do
+    eq(U(c[1], c[2]).INT, true, c[1] .. " Intellect"); eq(U(c[1], c[2]).CASTER, true, c[1] .. " spell power")
+  end
+  eq(U("WARRIOR", 72).INT, nil, "warrior unchanged")
+  local belt = S.AddItem { id = 3202, name = "Ritual Girdle", classID = ARMOR, subclassID = 3, subType = "Mail",
+    equipLoc = "INVTYPE_WAIST", ilvl = 50, minLevel = 45, stats = { ITEM_MOD_STRENGTH_SHORT = 10, ITEM_MOD_SPELL_POWER_SHORT = 8 } }
+  expectNoFinding(evaluate(belt, { name = "Hun", class = "HUNTER", level = 46 }), 3, "don't suit")
+end)
+
 test("notice: hiding the whole UI (Alt+Z) doesn't count as read", function()
   S.fire("PLAYER_ENTERING_WORLD", true, false)
   S.advance(6)
