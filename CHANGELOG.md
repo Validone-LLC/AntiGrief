@@ -7,6 +7,7 @@ For WoW: Forever 1.60.1. Existing settings and logs carry over.
 - The gear scan now reads the player's talents, so with ForeverMyBIS or Forever Leveling BiS a Need is judged for their actual spec instead of every spec of the class. It takes at least 10 talent points with more than half in one tree; other builds are still tried as every spec. Feral druids are judged as both cat and bear, and Retribution paladins as Shockadins too where the scoring addon has that build.
 - Everyone in the group is scanned again at the first item that drops for a roll after they join, so a player who joined as Feral and switched to Restoration is judged as Restoration. A Need waits up to 10 seconds for that scan, unless the item is wrong for the class anyway. Until it's in, their earlier spec isn't used.
 - The stat check for Paladins, Shamans and Druids follows their talents as well, and names the spec: Strength gear is flagged for a Holy Paladin, for example.
+- Group members are scanned wherever they are. AntiGrief used to wait until they were within inspect range, but Forever allows inspecting at any distance.
 - `/ag gear <name>` shows the player's spec and talent points.
 - Strength no longer counts as a stat that doesn't suit a Hunter. Survival fights in melee on Forever and uses it.
 - With ForeverMyBIS, other players are judged by its own numbers. Your custom weights, talents, race, dungeon Hit setting and tank list no longer affect their level 60 scores.

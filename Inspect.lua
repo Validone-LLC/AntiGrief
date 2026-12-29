@@ -8,7 +8,7 @@ ns.Inspect = Inspect
 local REQUEST_GAP = 1.5   -- seconds between inspect requests
 local TIMEOUT     = 4     -- give up on a request after this long
 local STALE_AFTER = 600   -- re-inspect cached gear older than this
-local RETRY_AFTER = 8     -- wait before retrying someone out of range
+local RETRY_AFTER = 8     -- wait before retrying someone who couldn't be inspected
 local LINK_RETRY  = 0.6   -- re-read slots whose links weren't cached yet
 local EMPTY_TRIES = 3     -- inspects that found no gear at all before it's believed
 
@@ -102,7 +102,7 @@ function Inspect.IsStale(guid)
 end
 
 -- `urgent` puts them at the front of the queue (moving them there if they
--- were already waiting); a range/offline cooldown still applies.
+-- were already waiting); a retry cooldown still applies.
 function Inspect.Queue(guid, force, urgent)
   if not guid or guid == GUID("player") then return end
   if queued[guid] then
@@ -127,7 +127,7 @@ end
 
 -- An item dropped for a roll: inspect every member not yet scanned at a drop,
 -- however fresh their gear is, and anyone whose scan is simply old. Failed
--- inspects (range, combat, no answer) stay queued until one succeeds.
+-- inspects (offline, combat, no answer) stay queued until one succeeds.
 function Inspect.OnDrop()
   local now = GetTime()
   for _, u in ipairs(ns.GroupUnits()) do
@@ -196,11 +196,13 @@ function Inspect.Status()
   return scanned, total, #queue
 end
 
+-- Forever answers inspects at any distance, so this doesn't gate a request; it
+-- only decides whether a read with no gear can be believed.
 local function InRange(unit)
   if not CheckInteractDistance then return true end
   local ok, res = pcall(CheckInteractDistance, unit, 1)
   if ok and res ~= nil then return res and true or false end
-  return true -- can't tell; let the server decide
+  return true -- can't tell
 end
 
 -- Item IDs are read even when the link isn't cached yet, so "is X equipped"
@@ -245,7 +247,7 @@ function Inspect.Pump()
       table.remove(queue, i)
       queued[guid] = nil
       local unit = ns.UnitForGUID(guid)
-      if unit and UnitIsConnected(unit) and CanInspect(unit) and InRange(unit) then
+      if unit and UnitIsConnected(unit) and CanInspect(unit) then
         pending = { guid = guid, unit = unit, t = now }
         lastRequest = now
         NotifyInspect(unit)
@@ -277,9 +279,11 @@ function Inspect.OnInspectReady(guid)
   -- under us (another addon's inspect, out of range). Caching it would make
   -- the upgrade check see empty slots and the equip check a false "not
   -- equipped". Retry; after EMPTY_TRIES such reads, believe it.
+  -- Never from far away, where the gear may just not have come through.
   if next(entry.ids) == nil then
-    emptyReads[guid] = (emptyReads[guid] or 0) + 1
-    if emptyReads[guid] < EMPTY_TRIES then
+    local near = InRange(unit)
+    if near then emptyReads[guid] = (emptyReads[guid] or 0) + 1 end
+    if not near or emptyReads[guid] < EMPTY_TRIES then
       pending = nil
       notBefore[guid] = GetTime() + RETRY_AFTER
       Inspect.Queue(guid, true)

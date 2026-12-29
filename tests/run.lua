@@ -755,14 +755,14 @@ test("inspect: unanswered request times out and retries after cooldown", functio
   eq(#S.notified, 2, "retried")
 end)
 
-test("inspect: out of range goes to the back with a cooldown", function()
+test("inspect: someone who can't be inspected goes to the back with a cooldown", function()
   party()
-  S.units.party1.far = true
+  S.units.party1.noInspect = true
   S.advance(3)
-  eq(#S.notified, 0, "not inspected while far")
-  S.units.party1.far = false
+  eq(#S.notified, 0, "not inspected")
+  S.units.party1.noInspect = false
   S.advance(8)
-  eq(#S.notified, 1, "inspected once in range")
+  eq(#S.notified, 1, "inspected once possible")
 end)
 
 test("inspect: skips turns in combat", function()
@@ -2356,10 +2356,10 @@ test("equip check: the second look waits for combat to end (Bob's or yours), up 
   eq(#equips(), 1, "looked at 10 min"); eq(equips()[1].equip, "no")
 end)
 
-test("equip check: out of inspect range for both looks -> 'couldn't be checked', no alert", function()
+test("equip check: can't be inspected for both looks -> 'couldn't be checked', no alert", function()
   bobWinsRobe()
   local banners = #S.banners
-  S.units.party1.far = true
+  S.units.party1.noInspect = true
   S.advance(15 + 121)  -- first look gives up after 2 min
   eq(#equips(), 0, "first look unknown: tries again")
   S.advance(5 + 121)   -- second look gives up too
@@ -2702,15 +2702,15 @@ end)
 
 test("alerts: a Need logged below the threshold still alerts when a later look finds it worse", function()
   party()
-  S.units.party1.far = true -- Bob can't be scanned yet
+  S.units.party1.noInspect = true -- Bob can't be scanned yet
   S.units.party1.items[5] = I.plateChest -- ilvl 66
   ns.db.upgradeMargin = 5
   S.fire("CHAT_MSG_LOOT", NEED("Bob", I.leatherChest)) -- Low (lower armor type), held for a scan
   S.advance(10)
   eq(#ns.db.log, 1, "logged after the wait"); eq(ns.db.log[1].sev, 1, "as Low")
   eq(S.chatCount("rolled Need on"), 0, "quiet")
-  S.units.party1.far = false
-  S.advance(9) -- its out-of-range retry comes round
+  S.units.party1.noInspect = false
+  S.advance(9) -- its retry comes round
   eq(S.notified[#S.notified], "party1", "inspected Bob")
   S.fire("INSPECT_READY", GUID.bob)
   S.fire("CHAT_MSG_LOOT", ROLLED(40, I.leatherChest, "Bob")) -- the result line, now with gear
@@ -2758,6 +2758,24 @@ test("inspect: a read with no gear at all is retried, and believed after 3 tries
   S.advance(9)
   S.fire("INSPECT_READY", GUID.bob)
   ok(ns.Inspect.cache[GUID.bob], "third empty read: really wearing nothing")
+end)
+
+test("inspect: players far away are inspected too, but an empty read there is never believed", function()
+  party()
+  S.units.party1.far = true
+  S.talents = { 31, 20, 0 }
+  scanBob()
+  eq(ns.Inspect.Who("party1").spec, 71, "talents read from afar")
+  ok(ns.Inspect.Who("party1").items[1], "gear too")
+  local worn = S.units.party1.items
+  S.units.party1.items = {}
+  ns.Inspect.Queue(GUID.bob, true)
+  for _ = 1, 5 do
+    S.advance(9)
+    S.fire("INSPECT_READY", GUID.bob)
+  end
+  ok(ns.Inspect.Who("party1").items[1], "last known gear kept")
+  S.units.party1.items = worn
 end)
 
 test("inspect: paused while the talent frame shows someone else's talents", function()
@@ -3269,7 +3287,7 @@ end)
 
 test("scan on Need: no scan within 10 s -> judged anyway, with the unscanned note", function()
   party()
-  S.units.party1.far = true -- Bob (Warrior) stays out of inspect range
+  S.units.party1.noInspect = true -- Bob (Warrior) can't be inspected
   -- High without any gear data: alerts at once, nothing held
   S.fire("CHAT_MSG_LOOT", NEED("Bob", I.robe58))
   eq(S.chatCount("rolled Need on"), 1, "High isn't held")
@@ -3382,17 +3400,17 @@ test("drop scan: only members not yet scanned at a drop; rejoining starts over",
   eq(S.notified[n + 1], "party2", "only her")
 end)
 
-test("drop scan: out of range or no answer keeps trying", function()
+test("drop scan: can't inspect or no answer keeps trying", function()
   joinAs({ 0, 40, 11 })
-  S.units.party1.far = true
+  S.units.party1.noInspect = true
   S.advance(2)
   local n = #S.notified
   S.fire("START_LOOT_ROLL", 1)
   S.advance(3)
-  eq(#S.notified, n, "out of range")
-  S.units.party1.far = nil
+  eq(#S.notified, n, "can't be inspected")
+  S.units.party1.noInspect = nil
   S.advance(7)
-  eq(#S.notified, n + 1, "inspected once back in range")
+  eq(#S.notified, n + 1, "inspected once possible")
   ok(ns.Inspect.AwaitingDropScan(GUID.bob), "no answer yet")
   S.advance(12)
   eq(#S.notified, n + 2, "asked again after the timeout")
@@ -3425,7 +3443,7 @@ test("drop scan: a Need is judged after 10 s if the new scan can't be made", fun
   party()
   S.units.party1.class = "MAGE"
   scanBob()
-  S.units.party1.far = true
+  S.units.party1.noInspect = true
   S.fire("START_LOOT_ROLL", 1)
   S.fire("CHAT_MSG_LOOT", NEED("Bob", I.clothHelm52))
   S.advance(9.5)

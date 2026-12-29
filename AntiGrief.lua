@@ -23,7 +23,7 @@ local DROP_REPORT_MAX = 10   -- drop report: above this many members, collapse; 
 local ROLL_MEMORY     = 900  -- seconds a reported rollID is remembered (rolls last minutes)
 local MARGIN_MIN, MARGIN_MAX = 0, 30 -- upgradeMargin range; matches the options slider
 local EQUIP_CHECK_DELAY   = 15  -- seconds after a flagged Need win before the first look at the winner's gear
-local EQUIP_CHECK_WAIT    = 120 -- wait this long for a fresh inspect (range, combat) before calling it unknown
+local EQUIP_CHECK_WAIT    = 120 -- wait this long for a fresh inspect (combat, no answer) before calling it unknown
 local EQUIP_RECHECK_AFTER = 120 -- second look no sooner than this after the win, and out of combat
 local EQUIP_COMBAT_WAIT   = 600 -- ...or this long after the win even if the fighting goes on
 local EQUIP_POLL          = 5   -- how often to see whether the second look is due
@@ -471,7 +471,7 @@ end
 -- Scan on Need: when the roller's gear is unscanned or stale, the upgrade
 -- check can't run. Unless the verdict already alerts without it, inspect
 -- them now (front of the queue) and hold the verdict until the scan lands,
--- or NEED_SCAN_WAIT s at most (combat, out of range), then judge anyway.
+-- or NEED_SCAN_WAIT s at most (combat, no answer), then judge anyway.
 ---------------------------------------------------------------------------
 local scanWaits = {} -- guid -> list of { name, link, key } held Need verdicts
 local Judge -- forward: WaitForScan and Judge call each other
@@ -937,7 +937,7 @@ local EQUIP_COLOR = { no = "ffff4040", yes = "ff40ff40" }
 local EQUIP_TEXT = {
   no      = "hasn't equipped it %s after winning",
   yes     = "equipped it",
-  unknown = "couldn't be checked (out of inspect range, offline or left)",
+  unknown = "couldn't be checked (no inspect answer, offline or left)",
 }
 
 -- Groups log entries (stored newest first) into drops, oldest first. Entries
