@@ -3341,6 +3341,31 @@ test("scan on Need: fresh gear isn't re-inspected; a roll window refreshes stale
   eq(#S.notified, n + 1, "stale Bob re-inspected when the roll window opened")
 end)
 
+test("scan on Need: worn items whose details aren't loaded are requested, then compared", function()
+  party()
+  S.units.party1.class = "MAGE"
+  S.units.party1.items[1] = S.AddItem { id = 3101, name = "Unseen Cowl", classID = ARMOR, subclassID = CLOTH, subType = "Cloth",
+    equipLoc = "INVTYPE_HEAD", ilvl = 63, minLevel = 58, stats = { ITEM_MOD_INTELLECT_SHORT = 20 }, uncached = true }
+  S.fire("CHAT_MSG_LOOT", NEED("Bob", I.clothHelm52))
+  scanBob()
+  eq(S.chatCount("rolled Need on"), 0, "waits for the cowl's details")
+  S.advance(1)
+  eq(S.chatCount("not an upgrade: item level 52 vs their"), 1, "compared once loaded")
+end)
+
+test("upgrade check: a ring that hasn't loaded gives no verdict from the other one", function()
+  local function wornRing(id, ilvl, uncached)
+    return S.AddItem { id = id, name = "Ring " .. id, classID = ARMOR, subclassID = 0, subType = "Miscellaneous",
+      equipLoc = "INVTYPE_FINGER", ilvl = ilvl, minLevel = 1, stats = { ITEM_MOD_INTELLECT_SHORT = 5 }, uncached = uncached }
+  end
+  local drop, high = wornRing(3102, 40), wornRing(3103, 60)
+  local who = { name = "Bob", class = "MAGE", level = 60, items = { [11] = high, [12] = wornRing(3104, 20, true) } }
+  expectNoFinding((evaluate(drop, who)), ns.Data.MEDIUM, "not an upgrade")
+  who.items[12] = wornRing(3105, 58)
+  local _, sev = evaluate(drop, who)
+  eq(sev, ns.Data.MEDIUM, "both known: flagged")
+end)
+
 -- Scan at the first drop ---------------------------------------------------------
 
 -- Bob as a druid, scanned on joining with the given talents

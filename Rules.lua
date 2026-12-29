@@ -217,19 +217,24 @@ function Rules.Evaluate(link, who)
           tool, math.floor(-delta * 100 + 0.5), _G[equipLoc] or "item", judgedFor))
       end
     elseif ilvl then
-      -- an empty slot always counts as an upgrade; otherwise compare to the lowest
-      local worst, worstLink, emptySlot = nil, nil, false
+      -- an empty slot always counts as an upgrade; otherwise compare to the
+      -- lowest. A worn item that hasn't loaded might be the lowest: no verdict.
+      local worst, worstLink, skip = nil, nil, false
       for _, slot in ipairs(slots) do
         local eq = who.items[slot]
         if not eq then
-          emptySlot = true
+          skip = true
         else
           local eqLvl = ItemLevelOf(eq)
-          if eqLvl and (not worst or eqLvl < worst) then worst, worstLink = eqLvl, eq end
+          if not eqLvl then
+            skip = true
+          elseif not worst or eqLvl < worst then
+            worst, worstLink = eqLvl, eq
+          end
         end
       end
       local margin = (ns.db and tonumber(ns.db.upgradeMargin)) or 8
-      if not emptySlot and worst and (worst - ilvl) >= margin then
+      if not skip and worst and (worst - ilvl) >= margin then
         add(D.MEDIUM, ("not an upgrade: item level %d vs their %s (item level %d)"):format(ilvl, worstLink, worst))
       end
     end

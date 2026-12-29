@@ -214,6 +214,10 @@ local function ReadItems(unit, entry)
     local id = GetInventoryItemID and GetInventoryItemID(unit, slot)
     if not id and link then id = tonumber(link:match("item:(%d+)")) end
     entry.ids[slot] = id
+    -- have its level and stats ready before it's compared with a drop
+    if id and not D.GetItemInfo(id) and C_Item and C_Item.RequestLoadItemDataByID then
+      pcall(C_Item.RequestLoadItemDataByID, id)
+    end
     if link then
       entry.items[slot] = link
     elseif id then

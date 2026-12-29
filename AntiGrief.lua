@@ -498,7 +498,8 @@ local function WaitForScan(who, name, link)
 end
 
 -- Inspect.onScan part: judge the held verdicts with the fresh gear. If some
--- links weren't cached yet, wait for Inspect's re-read of them first.
+-- links or item details weren't cached yet, give them a moment to load first
+-- (Inspect requests both).
 local function OnScanNeeds(guid, entry)
   local list = scanWaits[guid]
   -- an inspect requested before the drop doesn't settle it; the next one will
@@ -508,7 +509,8 @@ local function OnScanNeeds(guid, entry)
     for _, w in ipairs(list) do Judge(w.name, w.link, LOAD_RETRIES, true) end
   end
   for slot in pairs(entry.ids or {}) do
-    if not (entry.items and entry.items[slot]) then
+    local worn = entry.items and entry.items[slot]
+    if not worn or not D.GetItemInfo(worn) then
       C_Timer.After(Inspect.LINK_RETRY + 0.1, run)
       return
     end
