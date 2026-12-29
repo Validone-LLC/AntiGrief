@@ -3,7 +3,7 @@ std = "lua51"
 max_line_length = false
 codes = true
 
-exclude_files = { "docs/**", ".claude/**" }
+exclude_files = { "docs/**", ".claude/**", "release/**" }
 
 -- Globals the addon writes
 globals = {
@@ -22,7 +22,7 @@ read_globals = {
   "C_AddOns", "C_ChatInfo", "C_Item", "C_SpecializationInfo", "C_Timer", "C_TooltipInfo", "C_Traits",
   "Enum", "RaidWarningUtil",
   -- items
-  "GetItemInfo", "GetItemInfoInstant", "GetItemStats", "GetDetailedItemLevelInfo",
+  "GetItemInfo", "GetItemInfoInstant", "GetItemStats",
   "GetInventoryItemLink", "GetInventoryItemID", "GetLootRollItemLink",
   -- units, group, inspect
   "UnitClass", "UnitGUID", "UnitLevel", "UnitName", "GetUnitName", "UnitIsUnit", "UnitIsPlayer",

@@ -303,8 +303,9 @@ end
 
 local function GetItemStats(link)
   local d = lookup(link)
+  if not d or not cached(d) then return nil end
   local out = {}
-  if d and d.stats then for k, v in pairs(d.stats) do out[k] = v end end
+  if d.stats then for k, v in pairs(d.stats) do out[k] = v end end
   return out
 end
 

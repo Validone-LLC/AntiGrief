@@ -92,21 +92,33 @@ end
 
 local NOISE = 0.5 -- within half a point of what they wear counts as even (as ForeverMyBIS)
 
+-- Score of one item for the roller, the best of their class's scales
+function Rules.PawnItemScore(link, who)
+  if not Available() then return nil end
+  local best
+  for _, scale in ipairs(ScalesForClass(who.class)) do
+    local v = Score(link, scale)
+    if v and (not best or v > best) then best = v end
+  end
+  return best
+end
+
 -- Relative change vs their worst equipped item in the slot(s), best spec wins.
--- < 0 = worse under every spec. nil = can't tell (no Pawn, no scales, empty
--- slot); the caller then falls back to the item-level check, which also
--- treats an empty slot as an upgrade.
+-- < 0 = worse under every spec. nil = no verdict: no Pawn, no scales, an empty
+-- slot (always an upgrade), or worse than one ring while the other can't be
+-- scored.
 function Rules.PawnUpgradeCheck(link, who, slots)
   if not Available() or not who or not who.items or not slots then return nil end
   for _, slot in ipairs(slots) do
     if not who.items[slot] then return nil end -- empty slot: always an upgrade
   end
-  local bestDelta
+  local bestDelta, unknown
   for _, scale in ipairs(ScalesForClass(who.class)) do
     local new = Score(link, scale)
     local worst
     for _, slot in ipairs(slots) do
       local v = Score(who.items[slot], scale)
+      if new and not v then unknown = true end
       if v and (not worst or v < worst) then worst = v end
     end
     if new and worst then
@@ -115,5 +127,6 @@ function Rules.PawnUpgradeCheck(link, who, slots)
       if not bestDelta or delta > bestDelta then bestDelta = delta end
     end
   end
+  if bestDelta and bestDelta < 0 and unknown then return nil end
   return bestDelta
 end

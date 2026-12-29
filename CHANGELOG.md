@@ -9,8 +9,12 @@ For WoW: Forever 1.60.1. Existing settings and logs carry over.
 - The stat check for Paladins, Shamans and Druids follows their talents as well, and names the spec: Strength gear is flagged for a Holy Paladin, for example.
 - Group members are scanned wherever they are. AntiGrief used to wait until they were within inspect range, but Forever allows inspecting at any distance.
 - A gear scan now keeps reading until everything the player wears has loaded, for up to 3 seconds. Right after logging in, a scan could catch only some of their items and treat the other slots as empty.
-- The details of everything a scanned player wears are now loaded with the scan. Worn items the game hadn't loaded yet were left out of the upgrade check, so a poor Need could be missed, or a ring or trinket judged against only one of the two worn. They also showed as "ilvl ?" in `/ag gear`.
-- `/ag gear <name>` shows the player's spec and talent points.
+- The details of everything a scanned player wears are now loaded with the scan. Worn items the game hadn't loaded yet were left out of the upgrade check, so a poor Need could be missed, or a ring or trinket judged against only one of the two worn.
+- Upgrades are judged by stats only. Item levels are no longer used, and the **Upgrade margin** option and `/ag margin` are gone.
+- AntiGrief has its own stat weights for every spec, used when you have none of the supported scoring addons or pick **AntiGrief's own weights** under Gear scoring (`/ag scoring own`). They're simpler than a scoring addon's, so only clear downgrades are flagged, never above Medium. They replace "Item level only".
+- If an item can't be scored, it's no longer called a downgrade. For rings, trinkets and one-handed weapons, both worn items have to be scored first.
+- One-handed weapons: with a shield or a held off-hand item, only the main hand is compared. One-handers aren't compared with a two-hander, or an off-hand weapon with a shield.
+- `/ag gear <name>` shows the player's spec and talent points, and what each item scores for them instead of its item level.
 - Strength no longer counts as a stat that doesn't suit a Hunter. Survival fights in melee on Forever and uses it.
 - With ForeverMyBIS, other players are judged by its own numbers. Your custom weights, talents, race, dungeon Hit setting and tank list no longer affect their level 60 scores.
 - With Forever Leveling BiS, a roller whose spec isn't known is no longer tried as its PvP builds, or as end-game builds they're too low level for. Those made poor Needs look better than they were.

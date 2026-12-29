@@ -153,11 +153,23 @@ end
 
 local NOISE = 0.5 -- FMB's own upgrade bar is "more than max(0.5, 1%) over"
 
+-- Score of one item for the roller, the best of the specs they could be
+function Rules.FMBItemScore(link, who, slot)
+  local f = FMB()
+  if not f then return nil end
+  local best
+  for _, spec in ipairs((SpecsFor(f, who.class, who.spec))) do
+    local v = Score(f, link, slot, spec, who.level)
+    if v and (not best or v > best) then best = v end
+  end
+  return best
+end
+
 -- Relative change vs what they wear, the most favourable spec and slot
 -- winning: < 0 = worse for every spec they could be. Returns delta and, when
--- their spec is known, its name. nil = can't tell (no FMB, nothing scored,
--- empty slot); the caller then falls back to the item-level check, which
--- also treats an empty slot as an upgrade.
+-- their spec is known, its name. nil = no verdict: no FMB, nothing scored, an
+-- empty slot (always an upgrade), or worse than one ring while the other
+-- can't be scored.
 function Rules.FMBUpgradeCheck(link, who, slots)
   local f = FMB()
   if not f or not who or not who.items or not slots then return nil end
@@ -165,7 +177,7 @@ function Rules.FMBUpgradeCheck(link, who, slots)
     if not who.items[slot] then return nil end -- empty slot: always an upgrade
   end
   local specs, known = SpecsFor(f, who.class, who.spec)
-  local bestDelta
+  local bestDelta, unknown
   for _, spec in ipairs(specs) do
     for _, slot in ipairs(slots) do
       local new = Score(f, link, slot, spec, who.level)
@@ -176,9 +188,11 @@ function Rules.FMBUpgradeCheck(link, who, slots)
         local delta = (new >= old - NOISE) and math.max(0, (new - old) / math.max(old, 1))
           or (new - old) / math.max(old, 1)
         if not bestDelta or delta > bestDelta then bestDelta = delta end
+      elseif new then
+        unknown = true
       end
     end
   end
-  if not bestDelta then return nil end
+  if not bestDelta or (unknown and bestDelta < 0) then return nil end
   return bestDelta, (known or #specs == 1) and SpecName(f, specs[1]) or nil
 end

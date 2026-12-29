@@ -5,15 +5,16 @@ local D, Inspect, Rules = ns.Data, ns.Inspect, ns.Rules
 
 local DEFAULTS = {
   enabled = true, minSeverity = 2, sound = true, screen = true,
-  announce = false, dropReport = true, upgradeMargin = 8, scorer = 1, log = {},
+  announce = false, dropReport = true, scorer = 1, log = {},
   minimapButton = true, minimapAngle = 225,
   ignore = {}, skipFriends = true, tooltip = true, lootBadge = true,
   scoringNoticeSeen = false, -- the 1.3.0 Gear scoring notice (Notice.lua) was closed
 }
 -- Keys from older versions, removed from the saved settings on load.
 -- `hints` (off by default) was replaced by `dropReport` (on by default);
--- `usePawn` (1.2.1) by `scorer` (1.3.0: ForeverMyBIS, Pawn or item level).
-local RETIRED_KEYS = { "hints", "usePawn", "useFMB" }
+-- `usePawn` (1.2.1) by `scorer` (1.3.0); `upgradeMargin` went with the
+-- item-level check (1.3.2).
+local RETIRED_KEYS = { "hints", "usePawn", "useFMB", "upgradeMargin" }
 
 local DEDUPE_WINDOW = 60  -- seconds; select line and result line alert once
 local LOG_MAX       = 50
@@ -21,7 +22,6 @@ local LOAD_RETRIES  = 3   -- uncached item: retry this many times, 1 s apart
 local RESCAN_GAP    = 30  -- UNIT_INVENTORY_CHANGED re-scan at most this often
 local DROP_REPORT_MAX = 10   -- drop report: above this many members, collapse; cap on "doesn't fit" lines
 local ROLL_MEMORY     = 900  -- seconds a reported rollID is remembered (rolls last minutes)
-local MARGIN_MIN, MARGIN_MAX = 0, 30 -- upgradeMargin range; matches the options slider
 local EQUIP_CHECK_DELAY   = 15  -- seconds after a flagged Need win before the first look at the winner's gear
 local EQUIP_CHECK_WAIT    = 120 -- wait this long for a fresh inspect (combat, no answer) before calling it unknown
 local EQUIP_RECHECK_AFTER = 120 -- second look no sooner than this after the win, and out of combat
@@ -360,8 +360,8 @@ local function AlertSound(sound)
   end
 end
 
--- The group announcement: the drop stays a link; links inside the reason
--- (the item-level check names their current item) become plain [Name], and
+-- The group announcement: the drop stays a link; any link inside the reason
+-- becomes plain [Name], and
 -- the reason is cut to keep the message within the 255-character chat limit.
 local CHAT_MAX = 255
 local function AnnounceText(short, link, reason)
@@ -894,19 +894,16 @@ local SCORING_WORDS = {
   flb = Rules.SCORER_FLB, flbis = Rules.SCORER_FLB, levelingbis = Rules.SCORER_FLB,
   foreverlevelingbis = Rules.SCORER_FLB,
   pawn = Rules.SCORER_PAWN,
-  ilvl = Rules.SCORER_ILVL, ilevel = Rules.SCORER_ILVL, itemlevel = Rules.SCORER_ILVL,
+  own = Rules.SCORER_OWN, antigrief = Rules.SCORER_OWN, builtin = Rules.SCORER_OWN,
 }
 
--- "Automatic (using ForeverMyBIS)", "Pawn", "Pawn (not loaded, using item level)"
+-- "automatic (using ForeverMyBIS)", "Pawn", "Pawn (not loaded, using AntiGrief's own weights)"
 local function ScoringStatus()
   local choice = ns.db.scorer
-  local active = Rules.ActiveScorer()
-  local using = (active == "fmb" and "ForeverMyBIS") or (active == "flb" and "Forever Leveling BiS")
-    or (active == "pawn" and "Pawn") or "item level"
-  if choice == Rules.SCORER_ILVL then return "item level only" end
+  local using = Rules.SCORER_LABEL[Rules.ActiveScorer()]
   if choice == Rules.SCORER_AUTO then return "automatic (using " .. using .. ")" end
   local name = Rules.SCORER_NAME[choice] or "?"
-  return active and name or (name .. " (not loaded, using item level)")
+  return name == using and name or (name .. " (not loaded, using " .. using .. ")")
 end
 
 local HELP = {
@@ -914,12 +911,11 @@ local HELP = {
   "/ag config - open the options panel",
   "/ag on | off - enable or disable",
   "/ag scan - re-scan the group's gear",
-  "/ag gear <name> - show a member's cached gear",
+  "/ag gear <name> - show a member's scanned gear and what it scores for them",
   "/ag test <shift-click item> - evaluate an item against the group",
   "/ag sev 1-3 - alert threshold (1 Low, 2 Medium, 3 High)",
-  "/ag margin 0-30 - item-level gap for the upgrade check",
   "/ag drops - toggle the fit report on new drops (alias: hints)",
-  "/ag scoring auto | fmb | flb | pawn | ilvl - what judges upgrades: ForeverMyBIS, Forever Leveling BiS, Pawn or item level",
+  "/ag scoring auto | fmb | flb | pawn | own - what judges upgrades: ForeverMyBIS, Forever Leveling BiS, Pawn or AntiGrief's own weights",
   "/ag sound | screen | announce | minimap | tooltip | badge | friends - toggle",
   "/ag ignore <name> - never flag this player (again to undo); /ag ignore lists them",
   "/ag log - open the log window (filters, per-player totals)",
@@ -1172,9 +1168,8 @@ SlashCmdList.ANTIGRIEF = function(input)
     local scanned, total, queued = Inspect.Status()
     Print(("%s | alerts at %s+ | scanned %d/%d, %d queued"):format(
       OnOff(ns.db.enabled), D.SEV_NAME[ns.db.minSeverity] or "?", scanned, total, queued))
-    Line(("sound %s, banner %s, announce %s, drop report %s, margin %s"):format(
-      OnOff(ns.db.sound), OnOff(ns.db.screen), OnOff(ns.db.announce), OnOff(ns.db.dropReport),
-      tostring(ns.db.upgradeMargin)))
+    Line(("sound %s, banner %s, announce %s, drop report %s"):format(
+      OnOff(ns.db.sound), OnOff(ns.db.screen), OnOff(ns.db.announce), OnOff(ns.db.dropReport)))
     Line("gear scoring: " .. ScoringStatus())
     Line(("tooltip lines %s, roll-window badge %s, skip friends/guild %s"):format(
       OnOff(ns.db.tooltip), OnOff(ns.db.lootBadge), OnOff(ns.db.skipFriends)))
@@ -1205,8 +1200,13 @@ SlashCmdList.ANTIGRIEF = function(input)
       D.SPEC_NAME[who.spec] or (who.spec and "ID " .. who.spec) or "unknown", who.talents and ", talents " .. who.talents or ""))
     for _, slot in ipairs(D.INSPECT_SLOTS) do
       local link = who.items[slot]
-      if link then Line(("%d: %s (ilvl %s)"):format(slot, link, tostring(Rules.ItemLevelOf(link) or "?"))) end
+      if link then
+        local score = Rules.WornScore(link, who, slot)
+        Line(("%d: %s (%s)"):format(slot, link, score and ("score %.1f"):format(score) or "not scored"))
+      end
     end
+    Line(("scored by %s%s"):format(Rules.SCORER_LABEL[Rules.ActiveScorer()],
+      not (who.spec and D.SPEC_NAME[who.spec]) and ", the best of their class's specs" or ""))
 
   elseif cmd == "test" then
     local link = ExtractItemLink(rest)
@@ -1224,17 +1224,6 @@ SlashCmdList.ANTIGRIEF = function(input)
       ns.db.minSeverity = n; Print("alerts at " .. D.SEV_NAME[n] .. "+"); Changed("minSeverity")
     else Print("usage: /ag sev 1-3") end
 
-  elseif cmd == "margin" then
-    local n = tonumber(rest)
-    if n and n == n then -- not NaN
-      -- whole numbers within the options slider's range
-      local m = math.max(MARGIN_MIN, math.min(MARGIN_MAX, math.floor(n + 0.5)))
-      ns.db.upgradeMargin = m
-      Print(("upgrade margin %d item levels%s"):format(m,
-        (m ~= n) and (" (allowed %d-%d)"):format(MARGIN_MIN, MARGIN_MAX) or ""))
-      Changed("upgradeMargin")
-    else Print(("usage: /ag margin <%d-%d>"):format(MARGIN_MIN, MARGIN_MAX)) end
-
   elseif cmd == "sound" then Toggle("sound", "Sound")
   elseif cmd == "screen" then Toggle("screen", "Banner")
   elseif cmd == "announce" then Toggle("announce", "Group announce")
@@ -1245,7 +1234,7 @@ SlashCmdList.ANTIGRIEF = function(input)
       ns.db.scorer = choice
       Changed("scorer")
     elseif rest ~= "" then
-      Print("usage: /ag scoring auto | fmb | flb | pawn | ilvl")
+      Print("usage: /ag scoring auto | fmb | flb | pawn | own")
       return
     end
     Print("gear scoring: " .. ScoringStatus())
@@ -1306,8 +1295,8 @@ local function LoadSettings()
   if type(AntiGriefDB) ~= "table" then AntiGriefDB = {} end
   local db = AntiGriefDB
   -- 1.2.1's Pawn switch (or a 1.3.0 test build's ForeverMyBIS switch)
-  -- turned off: keep judging by item level
-  if db.scorer == nil and (db.usePawn == false or db.useFMB == false) then db.scorer = Rules.SCORER_ILVL end
+  -- turned off: keep judging without an addon
+  if db.scorer == nil and (db.usePawn == false or db.useFMB == false) then db.scorer = Rules.SCORER_OWN end
   for k, v in pairs(DEFAULTS) do
     -- fill missing keys; replace only values of the wrong type (corrupt)
     if type(db[k]) ~= type(v) then db[k] = (type(v) == "table") and {} or v end
@@ -1315,11 +1304,6 @@ local function LoadSettings()
   for _, k in ipairs(RETIRED_KEYS) do db[k] = nil end
   if not D.SEV_NAME[db.minSeverity] then db.minSeverity = DEFAULTS.minSeverity end
   if not Rules.SCORER_NAME[db.scorer] then db.scorer = DEFAULTS.scorer end
-  if db.upgradeMargin < MARGIN_MIN or db.upgradeMargin ~= db.upgradeMargin then
-    db.upgradeMargin = DEFAULTS.upgradeMargin -- corrupt
-  elseif db.upgradeMargin > MARGIN_MAX then
-    db.upgradeMargin = MARGIN_MAX            -- e.g. set by /ag margin before the cap
-  end
   if db.minimapAngle ~= db.minimapAngle or db.minimapAngle == math.huge or db.minimapAngle == -math.huge then
     db.minimapAngle = DEFAULTS.minimapAngle -- NaN or infinite
   end

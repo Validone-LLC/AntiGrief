@@ -10,6 +10,9 @@
 -- addon's own tooltip score but not identical: hit caps, set bonuses, item
 -- effects and racial bonuses aren't counted.
 -- API reference: https://github.com/thunder426/ForeverLevelingBiS-API
+--
+-- AntiGrief's own weights (Weights.lua) offer the same two calls and are
+-- scored by the same code: the Rules.Own... functions at the end.
 
 local _, ns = ...
 local Rules = ns.Rules
@@ -138,7 +141,7 @@ local GAME_STATS = {
 local GAME_PCT = {
   ITEM_MOD_HIT_RATING_SHORT = { "hitPct", 10 }, ITEM_MOD_CRIT_RATING_SHORT = { "critPct", 14 },
   ITEM_MOD_DODGE_RATING_SHORT = { "dodgePct", 12 }, ITEM_MOD_PARRY_RATING_SHORT = { "parryPct", 15 },
-  ITEM_MOD_BLOCK_RATING_SHORT = { "blockPct", 5 },
+  ITEM_MOD_BLOCK_RATING_SHORT = { "blockPct", 5 }, ITEM_MOD_HASTE_RATING_SHORT = { "hastePct", 10 },
 }
 -- Equip: lines with a percentage (English client; other languages fall back
 -- to GameStats' ratings, if any)
@@ -269,8 +272,7 @@ local function HasRealStats(link)
   return false
 end
 
-function Rules.FLBBestScore(link, who, equipLoc)
-  local a = API()
+local function BestScore(a, link, who, equipLoc)
   if not a or not who or NO_VALUE_SKIP[equipLoc] then return nil end
   local slots = D.SLOTS_FOR[equipLoc]
   if not slots or not HasRealStats(link) then return nil end
@@ -286,29 +288,57 @@ end
 
 local NOISE = 0.5 -- within half a point of what they wear counts as even
 
+-- Score of one item for the roller, the best of the specs they could be
+local function ItemScore(a, link, who, slot)
+  if not a then return nil end
+  local best
+  for _, spec in ipairs((SpecsFor(a, who.class, who.spec, who.level))) do
+    local v = Score(a, link, slot, who.class, spec, who.level)
+    if v and (not best or v > best) then best = v end
+  end
+  return best
+end
+
 -- Relative change vs what they wear, the most favourable spec and slot
 -- winning: < 0 = worse for every spec they could be. Returns delta and, when
--- one spec was judged, its name. nil = can't tell (no addon, nothing scored,
--- empty slot); the caller then falls back to the item-level check.
-function Rules.FLBUpgradeCheck(link, who, slots)
-  local a = API()
+-- one spec was judged, its name. nil = no verdict: no weights, nothing
+-- scored, an empty slot (always an upgrade), or worse than one ring while the
+-- other can't be scored.
+local function UpgradeCheck(a, link, who, slots, noise)
   if not a or not who or not who.items or not slots then return nil end
   for _, slot in ipairs(slots) do
     if not who.items[slot] then return nil end -- empty slot: always an upgrade
   end
   local specs, known = SpecsFor(a, who.class, who.spec, who.level)
-  local bestDelta
+  local bestDelta, unknown
   for _, spec in ipairs(specs) do
     for _, slot in ipairs(slots) do
       local new = Score(a, link, slot, who.class, spec, who.level)
       local old = Score(a, who.items[slot], slot, who.class, spec, who.level)
       if new and old then
-        local delta = (new >= old - NOISE) and math.max(0, (new - old) / math.max(old, 1))
+        local delta = (new >= old - (noise or NOISE)) and math.max(0, (new - old) / math.max(old, 1))
           or (new - old) / math.max(old, 1)
         if not bestDelta or delta > bestDelta then bestDelta = delta end
+      elseif new then
+        unknown = true
       end
     end
   end
-  if not bestDelta then return nil end
+  if not bestDelta or (unknown and bestDelta < 0) then return nil end
   return bestDelta, JudgedName(specs, known)
+end
+
+function Rules.FLBBestScore(link, who, equipLoc) return BestScore(API(), link, who, equipLoc) end
+function Rules.FLBItemScore(link, who, slot) return ItemScore(API(), link, who, slot) end
+function Rules.FLBUpgradeCheck(link, who, slots) return UpgradeCheck(API(), link, who, slots) end
+
+-- Our own weights are round numbers: call an item worse only when it is
+-- clearly so, and leave trinkets and relics alone (what they do isn't a stat)
+local OWN_MARGIN, OWN_GAP = 0.15, 2 -- share, and points
+function Rules.OwnItemScore(link, who, slot) return ItemScore(ns.Weights, link, who, slot) end
+function Rules.OwnUpgradeCheck(link, who, slots)
+  if NO_VALUE_SKIP[select(4, D.GetItemInfoInstant(link))] then return nil end
+  local delta, specName = UpgradeCheck(ns.Weights, link, who, slots, OWN_GAP)
+  if delta and delta < 0 and delta > -OWN_MARGIN then delta = 0 end
+  return delta, specName
 end

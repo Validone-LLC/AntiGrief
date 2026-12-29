@@ -12,7 +12,7 @@ local function path(p) return root .. "/" .. p end
 
 local ADDON = "AntiGrief"
 -- Same order as AntiGrief.toc
-local TOC = { "Data.lua", "Inspect.lua", "Rules.lua", "Pawn.lua", "FMB.lua", "FLBiS.lua", "Config.lua", "Notice.lua", "Minimap.lua", "LogWindow.lua", "LootUI.lua", "AntiGrief.lua" }
+local TOC = { "Data.lua", "Inspect.lua", "Weights.lua", "Rules.lua", "Pawn.lua", "FMB.lua", "FLBiS.lua", "Config.lua", "Notice.lua", "Minimap.lua", "LogWindow.lua", "LootUI.lua", "AntiGrief.lua" }
 -- Config.lua (the options panel) is written separately; while it isn't in
 -- the repo the suite runs without it.
 local OPTIONAL = { ["Config.lua"] = true }
@@ -222,22 +222,96 @@ test("Agility + spell-damage Equip line on a rogue -> Low note only", function()
   expectFinding(f, 1, "has an Equip/Use effect (spell power/healing) a Rogue can't use")
 end)
 
-test("item 11 ilvl below equipped -> Medium", function()
+test("own weights: clearly fewer useful stats than what they wear -> Medium", function()
   local f, sev = evaluate(I.clothHelm52, { name = "Zap", class = "MAGE", level = 60, items = { [1] = I.clothHelm63 } })
   eq(sev, 2, "maxSev")
-  expectFinding(f, 2, "not an upgrade: item level 52 vs their")
-  expectFinding(f, 2, "(item level 63)")
+  expectFinding(f, 2, "not an upgrade: AntiGrief scores it 40% below their current Head for every Mage spec")
+  f = evaluate(I.clothHelm52, { name = "Zap", class = "MAGE", level = 60, spec = 63, items = { [1] = I.clothHelm63 } })
+  expectFinding(f, 2, "below their current Head for their spec (Fire)")
 end)
 
-test("item 7 ilvl below equipped -> fits (margin 8)", function()
-  local f, sev = evaluate(I.clothHelm52, { name = "Zap", class = "MAGE", level = 60, items = { [1] = I.clothHelm59 } })
-  eq(sev, 0, "maxSev " .. dump(f))
+test("own weights: a little worse, or worse by a point or two, isn't flagged", function()
+  local function helm(id, int)
+    return S.AddItem { id = id, name = "Helm " .. id, classID = ARMOR, subclassID = CLOTH, subType = "Cloth",
+      equipLoc = "INVTYPE_HEAD", stats = { ITEM_MOD_INTELLECT_SHORT = int } }
+  end
+  local function sevOf(drop, worn)
+    local _, sev = evaluate(drop, { name = "Zap", class = "MAGE", level = 60, items = { [1] = worn } })
+    return sev
+  end
+  eq(sevOf(helm(3201, 18), helm(3202, 20)), 0, "10% below")
+  eq(sevOf(helm(3203, 1), helm(3204, 3)), 0, "two Intellect on low-level gear")
 end)
 
-test("upgrade margin setting is honoured", function()
-  ns.db.upgradeMargin = 5
-  local _, sev = evaluate(I.clothHelm52, { name = "Zap", class = "MAGE", level = 60, items = { [1] = I.clothHelm59 } })
-  eq(sev, 2, "maxSev")
+test("own weights: the spec decides, and item level never does", function()
+  local sta = S.AddItem { id = 3205, name = "Bulwark", classID = ARMOR, subclassID = PLATE, subType = "Plate",
+    equipLoc = "INVTYPE_CHEST", ilvl = 80, stats = { ITEM_MOD_STAMINA_SHORT = 40, ITEM_MOD_STRENGTH_SHORT = 5 } }
+  local str = S.AddItem { id = 3206, name = "Brute's Plate", classID = ARMOR, subclassID = PLATE, subType = "Plate",
+    equipLoc = "INVTYPE_CHEST", ilvl = 40, stats = { ITEM_MOD_STRENGTH_SHORT = 30 } }
+  local function sevOf(drop, worn, spec)
+    local _, sev = evaluate(drop, { name = "Bob", class = "WARRIOR", level = 60, spec = spec, items = { [5] = worn } })
+    return sev
+  end
+  eq(sevOf(sta, str, 71), 2, "Arms: a Stamina chest is worse, for all its item level")
+  eq(sevOf(sta, str, 73), 0, "Protection: it's better")
+  eq(sevOf(str, sta, 71), 0, "Arms: 40 item levels lower is fine")
+  eq(sevOf(sta, str, nil), 0, "spec unknown: it could be a Protection warrior")
+end)
+
+test("own weights: every spec AntiGrief can detect has weights", function()
+  for class, specs in pairs({ WARRIOR = { 71, 72, 73 }, PALADIN = { 65, 66, 70 }, HUNTER = { 253, 254, 255 },
+      ROGUE = { 259, 260, 261 }, PRIEST = { 256, 257, 258 }, SHAMAN = { 262, 263, 264 }, MAGE = { 62, 63, 64 },
+      WARLOCK = { 265, 266, 267 }, DRUID = { 102, 103, 105 } }) do
+    for _, key in ipairs(ns.Weights.GetSpecs(class)) do ok(ns.Weights.GetWeights(class, key, 60), class .. " " .. key) end
+    for _, spec in ipairs(specs) do
+      local v = ns.Rules.OwnItemScore(I.staminaSpellGloves, { class = class, level = 60, spec = spec }, 10)
+      ok(v and v > 0, class .. " " .. spec .. " scores")
+      local _, name = ns.Rules.OwnUpgradeCheck(I.clothHelm52, { class = class, level = 60, spec = spec, items = { [1] = I.clothHelm63 } }, { 1 })
+      ok(name, class .. " " .. spec .. " is judged by its own spec")
+    end
+  end
+end)
+
+local function meleeWeapon(id, equipLoc, dps, subclassID)
+  return S.AddItem { id = id, name = "Weapon " .. id, classID = WEAPON, subclassID = subclassID or 7, itemType = "Weapon",
+    subType = "One-Handed Swords", equipLoc = equipLoc, stats = { ITEM_MOD_STRENGTH_SHORT = 5, ITEM_MOD_DAMAGE_PER_SECOND_SHORT = dps } }
+end
+
+test("weapons: a one-hander is compared with the hand it would go in", function()
+  local good, poor = meleeWeapon(3211, "INVTYPE_WEAPON", 50), meleeWeapon(3212, "INVTYPE_WEAPON", 20)
+  local drop, great = meleeWeapon(3213, "INVTYPE_WEAPON", 35), meleeWeapon(3214, "INVTYPE_2HWEAPON", 70, SWORD2)
+  local shield = S.AddItem { id = 3215, name = "Wall", classID = ARMOR, subclassID = 6, subType = "Shields",
+    equipLoc = "INVTYPE_SHIELD", stats = { ITEM_MOD_STAMINA_SHORT = 1 } }
+  local orb = S.AddItem { id = 3216, name = "Orb", classID = ARMOR, subclassID = 0, subType = "Miscellaneous",
+    equipLoc = "INVTYPE_HOLDABLE", stats = { ITEM_MOD_STAMINA_SHORT = 1 } }
+  local function sevOf(item, main, off, class, spec)
+    local _, sev = evaluate(item, { name = "Bob", class = class or "WARRIOR", level = 60, spec = spec,
+      items = { [16] = main, [17] = off } })
+    return sev
+  end
+  eq(sevOf(drop, good, shield), 2, "with a shield: against the main hand only")
+  eq(sevOf(drop, good, orb), 2, "with a held off-hand item: the same")
+  eq(sevOf(drop, good, poor), 0, "two weapons: better than the off-hand one")
+  eq(sevOf(drop, good, good), 2, "two weapons, both better")
+  eq(sevOf(drop, good, nil), 0, "a warrior's empty off hand can take it")
+  eq(sevOf(drop, good, nil, "PALADIN", 70), 2, "a paladin's can't")
+  eq(sevOf(drop, good, nil, "PALADIN"), 0, "spec unknown: weapon damage is nothing to a Holy paladin")
+  eq(sevOf(drop, great, nil), 0, "not compared with a two-hander")
+  local offhander = meleeWeapon(3217, "INVTYPE_WEAPONOFFHAND", 1)
+  eq(sevOf(offhander, good, shield), 0, "an off-hand weapon isn't compared with a shield")
+  eq(sevOf(offhander, good, good), 2, "but with the weapon there")
+end)
+
+test("own weights: no ring verdict unless both worn ones can be scored", function()
+  local who = { name = "Zap", class = "MAGE", level = 60, items = { [11] = I.ring70, [12] = I.ring70 } }
+  local slots = { 11, 12 }
+  local other = S.AddItem { id = 3221, name = "Unread Band", classID = ARMOR, subclassID = 0, subType = "Miscellaneous",
+    equipLoc = "INVTYPE_FINGER", stats = {} }
+  ok((ns.Rules.OwnUpgradeCheck(I.ring55, who, slots) or 0) < 0, "own: worse than both")
+  who.items[12] = other
+  eq(ns.Rules.OwnUpgradeCheck(I.ring55, who, slots), nil, "own: one unknown")
+  local d = ns.Rules.OwnUpgradeCheck(I.ring70, { class = "MAGE", level = 60, items = { [11] = I.ring55, [12] = other } }, slots)
+  ok(d and d > 0, "better than the one that is known: still an upgrade")
 end)
 
 test("empty slot counts as an upgrade; not scanned skips the check", function()
@@ -254,7 +328,7 @@ test("rings: lowest of both slots, empty ring slot = upgrade", function()
   who.items[12] = I.ring70
   local f, sev2 = evaluate(I.ring55, who)
   eq(sev2, 2, "both slots higher")
-  expectFinding(f, 2, "item level 55")
+  expectFinding(f, 2, "below their current Finger")
 end)
 
 test("BoE note appended to Medium/High findings only", function()
@@ -451,7 +525,7 @@ test("BoE note is added to a Medium-only finding", function()
     stats = { ITEM_MOD_INTELLECT_SHORT = 10 } }
   local f, sev = evaluate(boeHelm, { name = "Zap", class = "MAGE", level = 60, items = { [1] = I.clothHelm63 } })
   eq(sev, 2, "Medium only")
-  expectFinding(f, 2, "not an upgrade: item level 50")
+  expectFinding(f, 2, "not an upgrade: AntiGrief scores it 50% below")
   expectFinding(f, 1, "Bind on Equip, so it could be resold")
   eq(#f, 2, "exactly the Medium finding and the BoE note")
 end)
@@ -1053,10 +1127,10 @@ local function bobChest(extra)
   return who
 end
 
-test("fmb: not loaded -> no FMB findings, item-level fallback", function()
+test("fmb: not loaded -> no FMB findings, our own weights", function()
   eq(ns.Rules.FMBAvailable(), false, "not available")
   local f, sev = evaluate(I.clothHelm52, { name = "Zap", class = "MAGE", level = 60, items = { [1] = I.clothHelm63 } })
-  eq(sev, 2, "item-level Medium")
+  eq(sev, 2, "our own Medium")
   expectNoFinding(f, 2, "ForeverMyBIS")
   ForeverMyBis = { state = {} } -- some other table by that name: not FMB
   eq(ns.Rules.FMBAvailable(), false, "incomplete table ignored")
@@ -1108,11 +1182,20 @@ test("fmb: scored at the roller's level, list-only (browsing), and FMB's state r
   eq(fmb.state.scoreLevel, "own", "restored after an error"); eq(fmb.state.browsing, false, "browsing restored after an error")
 end)
 
-test("fmb: nothing scored (item loading) -> item-level fallback", function()
+test("fmb: nothing scored (item loading) -> no verdict", function()
   fakeFMB({})
   eq(ns.Rules.FMBUpgradeCheck(I.clothHelm52, { class = "MAGE", level = 60, items = { [1] = I.clothHelm63 } }, { 1 }), nil, "nil")
   local _, sev = evaluate(I.clothHelm52, { name = "Zap", class = "MAGE", level = 60, items = { [1] = I.clothHelm63 } })
-  eq(sev, 2, "item-level Medium still applies")
+  eq(sev, 0, "not a downgrade when it can't tell")
+end)
+
+test("fmb: one of two rings can't be scored -> no 'worse' verdict", function()
+  local function mage(v) return { ["mage-arcane"] = v, ["mage-fire"] = v, ["mage-frost"] = v } end
+  local who = { class = "MAGE", level = 60, items = { [11] = I.ring70, [12] = I.staminaSpellGloves } }
+  fakeFMB({ [1010] = mage(10), [1012] = mage(30) }) -- slot 12 has no score
+  eq(ns.Rules.FMBUpgradeCheck(I.ring55, who, { 11, 12 }), nil, "worse than the one that is known")
+  fakeFMB({ [1010] = mage(40), [1012] = mage(30) })
+  ok(ns.Rules.FMBUpgradeCheck(I.ring55, who, { 11, 12 }) > 0, "better than it: an upgrade")
 end)
 
 test("fmb: no value for any spec -> High; trinkets exempt; setting off -> unused", function()
@@ -1125,7 +1208,7 @@ test("fmb: no value for any spec -> High; trinkets exempt; setting off -> unused
   ForeverMyBis.ScoreLink = function() return 0 end
   local _, tsev = evaluate(trinket, { name = "Hun", class = "HUNTER", level = 60 })
   eq(tsev, 0, "an unpriced effect isn't 'no value'")
-  ns.db.scorer = ns.Rules.SCORER_ILVL
+  ns.db.scorer = ns.Rules.SCORER_OWN
   local f3 = evaluate(I.leatherChest, { name = "Hun", class = "HUNTER", level = 60 })
   expectNoFinding(f3, 3, "ForeverMyBIS")
 end)
@@ -1199,14 +1282,14 @@ local function sameFor(cls, w) -- every spec of the class gets weights w
   return { [cls] = t }
 end
 
-test("flb: not loaded, too old or not the API -> unused, item-level fallback", function()
+test("flb: not loaded, too old or not the API -> unused, our own weights", function()
   eq(ns.Rules.FLBAvailable(), false, "not installed")
   ForeverLevelingBiS_API = { version = 1, IsUpgrade = function() end, OnChanged = function() end }
   eq(ns.Rules.FLBAvailable(), false, "version 1 has no GetWeights")
   ForeverLevelingBiS_API = { version = 5 }
   eq(ns.Rules.FLBAvailable(), false, "incomplete table")
   local f, sev = evaluate(I.clothHelm52, { name = "Zap", class = "MAGE", level = 60, items = { [1] = I.clothHelm63 } })
-  eq(sev, 2, "item-level Medium"); expectNoFinding(f, 2, "Forever Leveling BiS")
+  eq(sev, 2, "our own Medium"); expectNoFinding(f, 2, "Forever Leveling BiS")
   fakeFLB({})
   eq(ns.Rules.FLBAvailable(), true, "version 5 with GetWeights")
 end)
@@ -1315,7 +1398,7 @@ test("flb: no value for any spec -> High; armor/damage-only and trinkets exempt"
   eq(tsev, 0, "a trinket's effect isn't scored here, so never 'no value'")
 end)
 
-test("flb: can't tell (item loading, no weights, error, empty slot) -> item-level fallback", function()
+test("flb: can't tell (item loading, no weights, error, empty slot) -> no verdict", function()
   local zap = { name = "Zap", class = "MAGE", level = 60, items = { [1] = I.clothHelm63 } }
   fakeFLB(sameFor("MAGE", { int = 1 }))
   local stats = ns.Data.GetItemStats
@@ -1330,7 +1413,7 @@ test("flb: can't tell (item loading, no weights, error, empty slot) -> item-leve
   fakeFLB({}) -- no weights for anyone
   eq(ns.Rules.FLBUpgradeCheck(I.clothHelm52, zap, { 1 }), nil, "no weights")
   local _, sev = evaluate(I.clothHelm52, zap)
-  eq(sev, 2, "item-level Medium still applies")
+  eq(sev, 0, "not a downgrade when it can't tell")
 end)
 
 -- Pawn (fake Pawn 2.14.1 API) -------------------------------------------------
@@ -1402,14 +1485,14 @@ test("pawn: HUNTER scales don't include DEMONHUNTER; zero score flags High", fun
   expectFinding(f, 3, "no value under any Hunter Pawn scale")
 end)
 
-test("pawn: uncached item -> nil score -> item-level fallback", function()
+test("pawn: uncached item -> nil score -> no verdict", function()
   fakePawn({})
   PawnIsInitialized = true
   eq(ns.Rules.PawnBestScore(I.uncachedPlate, "WARRIOR"), nil, "no score for uncached")
   eq(ns.Rules.PawnUpgradeCheck(I.clothHelm52, { class = "MAGE", items = { [1] = I.clothHelm63 } }, { 1 }), nil,
     "no MAGE scales -> nil")
   local _, sev = evaluate(I.clothHelm52, { name = "Zap", class = "MAGE", level = 60, items = { [1] = I.clothHelm63 } })
-  eq(sev, 2, "item-level Medium still applies")
+  eq(sev, 0, "not a downgrade when it can't tell")
 end)
 
 test("pawn: 1-19% worse under every class scale -> Medium", function()
@@ -1445,9 +1528,9 @@ local function pawnWarrior25Below() -- Pawn: plateChestBoE 25% below plateChest 
   PawnIsInitialized = true
 end
 
-test("scoring: Automatic uses ForeverMyBIS, then Forever Leveling BiS, then Pawn, then item level", function()
+test("scoring: Automatic uses ForeverMyBIS, then Forever Leveling BiS, then Pawn, then our own weights", function()
   eq(ns.db.scorer, ns.Rules.SCORER_AUTO, "default Automatic")
-  eq(ns.Rules.ActiveScorer(), nil, "none installed: item level")
+  eq(ns.Rules.ActiveScorer(), "own", "none installed: our own weights")
   pawnWarrior25Below()
   eq(ns.Rules.ActiveScorer(), "pawn", "Pawn only")
   local f, sev = evaluate(I.plateChestBoE, bobChest())
@@ -1474,7 +1557,7 @@ test("scoring: Forever Leveling BiS chosen is used even with the others installe
   local f = evaluate(I.plateChestBoE, bobChest())
   expectFinding(f, 3, "Forever Leveling BiS scores it 25% below")
   ForeverLevelingBiS_API = nil
-  eq(ns.Rules.ActiveScorer(), nil, "chosen but not loaded: item level, not another addon")
+  eq(ns.Rules.ActiveScorer(), "own", "chosen but not loaded: our own weights, not another addon")
 end)
 
 test("scoring: a chosen addon is used even when the other is installed", function()
@@ -1491,49 +1574,49 @@ test("scoring: a chosen addon is used even when the other is installed", functio
   eq(sev, 0, "ForeverMyBIS's verdict " .. dump(f))
 end)
 
-test("scoring: Item level only ignores both addons", function()
+test("scoring: our own weights, when chosen, ignore the addons", function()
   pawnWarrior25Below()
   fakeFMB({ [1006] = { ["mage-arcane"] = 90, ["mage-fire"] = 90, ["mage-frost"] = 90 },
             [1007] = { ["mage-arcane"] = 10, ["mage-fire"] = 10, ["mage-frost"] = 10 } })
   local zap = { name = "Zap", class = "MAGE", level = 60, items = { [1] = I.clothHelm63 } }
   local _, sev = evaluate(I.clothHelm52, zap)
   eq(sev, 0, "ForeverMyBIS calls the 52 helm an upgrade")
-  ns.db.scorer = ns.Rules.SCORER_ILVL
-  eq(ns.Rules.ActiveScorer(), nil, "no addon")
+  ns.db.scorer = ns.Rules.SCORER_OWN
+  eq(ns.Rules.ActiveScorer(), "own", "no addon")
   local f
   f, sev = evaluate(I.clothHelm52, zap)
-  eq(sev, 2, "item-level Medium " .. dump(f))
-  expectFinding(f, 2, "not an upgrade: item level 52")
+  eq(sev, 2, "our own Medium " .. dump(f))
+  expectFinding(f, 2, "not an upgrade: AntiGrief scores it 40% below")
   expectNoFinding(f, 2, "ForeverMyBIS"); expectNoFinding(f, 2, "Pawn")
 end)
 
-test("scoring: a chosen addon that isn't loaded falls back to item level, not the other addon", function()
+test("scoring: a chosen addon that isn't loaded falls back to our own weights, not the other addon", function()
   fakeFMB({ [1006] = { ["mage-arcane"] = 90, ["mage-fire"] = 90, ["mage-frost"] = 90 },
             [1007] = { ["mage-arcane"] = 10, ["mage-fire"] = 10, ["mage-frost"] = 10 } })
   ns.db.scorer = ns.Rules.SCORER_PAWN -- Pawn isn't installed
-  eq(ns.Rules.ActiveScorer(), nil, "item level")
+  eq(ns.Rules.ActiveScorer(), "own", "our own weights")
   local f, sev = evaluate(I.clothHelm52, { name = "Zap", class = "MAGE", level = 60, items = { [1] = I.clothHelm63 } })
-  eq(sev, 2, "item-level Medium " .. dump(f))
-  expectFinding(f, 2, "item level 52")
+  eq(sev, 2, "our own Medium " .. dump(f))
+  expectFinding(f, 2, "AntiGrief scores it 40% below")
 end)
 
 test("scoring: /ag scoring sets the choice and reports what's in use", function()
   local cmd = SlashCmdList.ANTIGRIEF
   cmd("scoring")
-  eq(S.chatCount("gear scoring: automatic (using item level)"), 1, "no addon installed")
+  eq(S.chatCount("gear scoring: automatic (using AntiGrief's own weights)"), 1, "no addon installed")
   fakeFMB({})
   cmd("scoring pawn")
   eq(ns.db.scorer, ns.Rules.SCORER_PAWN, "pawn")
-  eq(S.chatCount("gear scoring: Pawn (not loaded, using item level)"), 1, "Pawn missing")
+  eq(S.chatCount("gear scoring: Pawn (not loaded, using AntiGrief's own weights)"), 1, "Pawn missing")
   cmd("scoring FMB")
   eq(ns.db.scorer, ns.Rules.SCORER_FMB, "fmb, any case")
   eq(S.chatCount("gear scoring: ForeverMyBIS"), 1, "in use")
-  cmd("scoring item level")
-  eq(ns.db.scorer, ns.Rules.SCORER_ILVL, "'item level' with a space")
-  eq(S.chatCount("gear scoring: item level only"), 1, "item level")
+  cmd("scoring own")
+  eq(ns.db.scorer, ns.Rules.SCORER_OWN, "own")
+  eq(S.chatCount("gear scoring: AntiGrief's own weights"), 1, "our own weights")
   cmd("scoring flb")
   eq(ns.db.scorer, ns.Rules.SCORER_FLB, "flb")
-  eq(S.chatCount("gear scoring: Forever Leveling BiS (not loaded, using item level)"), 1, "FLBiS missing")
+  eq(S.chatCount("gear scoring: Forever Leveling BiS (not loaded, using AntiGrief's own weights)"), 1, "FLBiS missing")
   cmd("scoring Forever Leveling BiS")
   eq(ns.db.scorer, ns.Rules.SCORER_FLB, "full name with spaces")
   cmd("scoring auto")
@@ -1541,7 +1624,7 @@ test("scoring: /ag scoring sets the choice and reports what's in use", function(
   eq(S.chatCount("gear scoring: automatic (using ForeverMyBIS)"), 1, "auto picks ForeverMyBIS")
   cmd("scoring gearscore")
   eq(ns.db.scorer, ns.Rules.SCORER_AUTO, "unknown word changes nothing")
-  eq(S.chatCount("usage: /ag scoring auto | fmb | flb | pawn | ilvl"), 1, "usage")
+  eq(S.chatCount("usage: /ag scoring auto | fmb | flb | pawn | own"), 1, "usage")
   cmd("status")
   eq(S.chatCount("gear scoring: automatic (using ForeverMyBIS)"), 2, "status line")
 end)
@@ -1555,11 +1638,11 @@ test("saved settings: old scoring switches carry over to the scoring choice", fu
     return ns.db
   end
   local db = load({ usePawn = false })
-  eq(db.scorer, 4, "1.2.1 Pawn off -> item level only"); eq(db.usePawn, nil, "usePawn removed")
+  eq(db.scorer, 4, "1.2.1 Pawn off -> our own weights"); eq(db.usePawn, nil, "usePawn removed")
   db = load({ usePawn = true })
   eq(db.scorer, 1, "1.2.1 Pawn on -> Automatic")
   db = load({ useFMB = false })
-  eq(db.scorer, 4, "test build ForeverMyBIS off -> item level only"); eq(db.useFMB, nil, "useFMB removed")
+  eq(db.scorer, 4, "test build ForeverMyBIS off -> our own weights"); eq(db.useFMB, nil, "useFMB removed")
   db = load({ scorer = 3, usePawn = false })
   eq(db.scorer, 3, "an existing choice is kept")
   db = load({ scorer = 9 })
@@ -1581,9 +1664,6 @@ test("slash commands run without errors", function()
   ok(S.chatCount("scanned 0/1") == 1, "status")
   cmd("sev 2.5"); eq(ns.db.minSeverity, 2, "fractional sev rejected")
   cmd("sev 3"); eq(ns.db.minSeverity, 3, "sev set")
-  cmd("margin 5"); eq(ns.db.upgradeMargin, 5, "margin set")
-  cmd("margin -1"); eq(ns.db.upgradeMargin, 0, "negative margin clamped to 0")
-  cmd("margin 5")
   cmd("sound"); eq(ns.db.sound, false, "sound toggled")
   cmd("gear"); ok(S.chatCount("usage: /ag gear") == 1, "gear usage")
   cmd("gear nobody"); ok(S.chatCount("no group member named nobody") == 1, "gear unknown")
@@ -1623,7 +1703,6 @@ test("saved settings: all eight spec defaults on a fresh DB", function()
   eq(db.announce, false, "announce")
   eq(db.dropReport, true, "dropReport (replaces hints)")
   eq(db.hints, nil, "no hints key")
-  eq(db.upgradeMargin, 8, "upgradeMargin")
   eq(db.scorer, 1, "scorer (Automatic)")
   eq(type(db.log), "table", "log"); eq(#db.log, 0, "log empty")
 end)
@@ -1631,7 +1710,7 @@ end)
 test("saved settings: defaults merged, user values kept, corrupt values fixed", function()
   -- reload with an existing DB
   S = assert(loadfile(path("tests/wowstub.lua")))()
-  AntiGriefDB = { sound = false, minSeverity = 7, upgradeMargin = "x", log = "bad" }
+  AntiGriefDB = { sound = false, minSeverity = 7, upgradeMargin = 12, log = "bad" }
   loadAddon()
   S.fire("ADDON_LOADED", "SomeOtherAddon")
   eq(ns.db, nil, "ignores other addons")
@@ -1639,7 +1718,7 @@ test("saved settings: defaults merged, user values kept, corrupt values fixed", 
   eq(ns.db, AntiGriefDB, "db bound")
   eq(ns.db.sound, false, "user value kept")
   eq(ns.db.minSeverity, 2, "bad severity reset")
-  eq(ns.db.upgradeMargin, 8, "bad margin reset")
+  eq(ns.db.upgradeMargin, nil, "the item-level margin is gone")
   eq(type(ns.db.log), "table", "log fixed")
   eq(ns.db.enabled, true, "default filled")
 end)
@@ -1671,8 +1750,8 @@ test("drop report: party lines for fits, High, Medium and not scanned", function
   eq(out[4], "   |cff40ff40Ann (Priest): fits|r |cff999999(not scanned)|r", "unscanned Ann")
   -- the player is judged on the gear they're wearing (never in the inspect cache)
   out = roll(8, I.clothHelm52)
-  eq(out[2], "   |cffff9930Me (Mage): Medium - not an upgrade: item level 52 vs their " .. I.clothHelm63:sub(1, -3)
-    .. "|r|cffff9930 (item level 63)|r", "player's own helm; colour resumes after the link")
+  eq(out[2], "   |cffff9930Me (Mage): Medium - not an upgrade: AntiGrief scores it 40% below their current Head for every Mage spec|r",
+    "player's own helm")
 end)
 
 -- Raid of n members: raid1 is the player (Mage); `fitCount` warriors, the rest mages
@@ -1923,13 +2002,13 @@ end)
 test("slash changes call Config.Refresh with the changed key", function()
   local rec = fakeConfig()
   local cmd = SlashCmdList.ANTIGRIEF
-  for _, c in ipairs({ "off", "on", "sev 3", "margin 5", "sound", "screen", "announce", "drops", "hints", "scoring pawn" }) do
+  for _, c in ipairs({ "off", "on", "sev 3", "sound", "screen", "announce", "drops", "hints", "scoring pawn" }) do
     cmd(c)
   end
   eq(table.concat(rec.refresh, ","),
-    "enabled,enabled,minSeverity,upgradeMargin,sound,screen,announce,dropReport,dropReport,scorer", "keys")
+    "enabled,enabled,minSeverity,sound,screen,announce,dropReport,dropReport,scorer", "keys")
   rec.refresh = {}
-  for _, c in ipairs({ "sev 9", "margin x", "margin", "status", "scan", "log", "clear", "help", "test nothing" }) do
+  for _, c in ipairs({ "sev 9", "margin 5", "status", "scan", "log", "clear", "help", "test nothing" }) do
     cmd(c)
   end
   eq(#rec.refresh, 0, "no Refresh for rejected input or read-only commands")
@@ -1957,7 +2036,7 @@ if HAS_CONFIG then
     { "enabled", "checkbox", "boolean" }, { "minSeverity", "dropdown", "number" },
     { "sound", "checkbox", "boolean" }, { "screen", "checkbox", "boolean" },
     { "announce", "checkbox", "boolean" }, { "dropReport", "checkbox", "boolean" },
-    { "upgradeMargin", "slider", "number" }, { "scorer", "dropdown", "number" },
+    { "scorer", "dropdown", "number" },
     { "skipFriends", "checkbox", "boolean" }, { "tooltip", "checkbox", "boolean" },
     { "lootBadge", "checkbox", "boolean" }, { "minimapButton", "checkbox", "boolean" },
   }
@@ -1968,11 +2047,11 @@ if HAS_CONFIG then
     end
   end
 
-  test("Config.lua: Init registers all twelve controls bound to the right ns.db keys", function()
+  test("Config.lua: Init registers all eleven controls bound to the right ns.db keys", function()
     eq(#S.cfg.categories, 1, "one category")
     eq(S.cfg.addOnCategories[1], S.cfg.categories[1], "registered as an addon category")
     eq(#S.cfg.addOnCategories, 1, "registered once")
-    eq(#S.cfg.controls, 12, "controls")
+    eq(#S.cfg.controls, 11, "controls")
     local vars = {}
     for i, want in ipairs(EXPECTED) do
       local c = S.cfg.controls[i]
@@ -1996,13 +2075,13 @@ if HAS_CONFIG then
     eq(#choices, #ns.Rules.SCORER_NAME, "scoring choices")
     -- menu order; the values are the saved numbers (Forever Leveling BiS came later: 5)
     local R = ns.Rules
-    local ORDER = { R.SCORER_AUTO, R.SCORER_FMB, R.SCORER_FLB, R.SCORER_PAWN, R.SCORER_ILVL }
+    local ORDER = { R.SCORER_AUTO, R.SCORER_FMB, R.SCORER_FLB, R.SCORER_PAWN, R.SCORER_OWN }
     eq(R.SCORER_FLB, 5, "FLB is 5")
     for i, value in ipairs(ORDER) do
       eq(choices[i].value, value, "choice " .. i .. " value"); eq(choices[i].label, R.SCORER_NAME[value], "choice " .. i .. " label")
     end
     local SPEC_DEFAULTS = { enabled = true, minSeverity = 2, sound = true, screen = true, announce = false,
-      dropReport = true, upgradeMargin = 8, scorer = 1, minimapButton = true }
+      dropReport = true, scorer = 1, minimapButton = true }
     local n = 0
     for key, want in pairs(SPEC_DEFAULTS) do
       local st = settingFor(key)
@@ -2010,11 +2089,7 @@ if HAS_CONFIG then
       eq(st:GetDefaultValue(), want, key .. " GetDefaultValue")
       n = n + 1
     end
-    eq(n, 9, "all nine defaults checked")
-    local slider
-    for _, c in ipairs(S.cfg.controls) do if c.kind == "slider" then slider = c end end
-    eq(slider.options.minValue, 0, "slider min"); eq(slider.options.maxValue, 30, "slider max")
-    eq(slider.options.steps, 30, "slider steps: (30 - 0) / 1")
+    eq(n, 8, "all eight defaults checked")
   end)
 
   test("Config.lua: the panel reads live values and writes ns.db", function()
@@ -2025,7 +2100,6 @@ if HAS_CONFIG then
     eq(settingFor("minSeverity").updates, 1, "Refresh notified the severity control")
     eq(settingFor("sound").updates, 0, "other controls untouched")
     settingFor("announce"):SetValue(true); eq(ns.db.announce, true, "panel writes ns.db")
-    settingFor("upgradeMargin"):SetValue(6.6); eq(ns.db.upgradeMargin, 7, "slider value kept whole")
     -- the drop report follows a panel change at once
     settingFor("dropReport"):SetValue(true)
     party()
@@ -2062,7 +2136,7 @@ if HAS_CONFIG then
   test("Config.lua: Init runs only once, even when called twice", function()
     ns.Config.Init()
     ns.Config.Init()
-    eq(#S.cfg.controls, 12, "still 12 controls")
+    eq(#S.cfg.controls, 11, "still 11 controls")
     eq(#S.cfg.categories, 1, "one category")
     eq(#S.cfg.addOnCategories, 1, "RegisterAddOnCategory called once")
   end)
@@ -2074,30 +2148,29 @@ if HAS_CONFIG then
   end)
 
   test("Config.lua: panel and /ag share one table, never a copy", function()
-    local margin = settingFor("upgradeMargin")
-    eq(margin.tbl, AntiGriefDB, "bound to the SavedVariable table itself")
-    SlashCmdList.ANTIGRIEF("margin 12"); eq(margin:GetValue(), 12, "slash -> panel")
-    margin:SetValue(20); eq(ns.db.upgradeMargin, 20, "panel -> db")
+    local sev = settingFor("minSeverity")
+    eq(sev.tbl, AntiGriefDB, "bound to the SavedVariable table itself")
+    SlashCmdList.ANTIGRIEF("sev 1"); eq(sev:GetValue(), 1, "slash -> panel")
+    sev:SetValue(3); eq(ns.db.minSeverity, 3, "panel -> db")
     SlashCmdList.ANTIGRIEF("status")
-    eq(S.chatCount("margin 20"), 1, "panel value used by /ag status")
+    eq(S.chatCount("alerts at High+"), 1, "panel value used by /ag status")
     settingFor("enabled"):SetValue(false)
     party()
     eq(#roll(31, I.robe58), 0, "panel off -> no drop report")
   end)
 end
 
-test("/ag margin is clamped to 0-30, whole numbers; usage says so", function()
-  local cmd = SlashCmdList.ANTIGRIEF
-  cmd("margin 50"); eq(ns.db.upgradeMargin, 30, "clamped high")
-  eq(S.chat[#S.chat], "|cff40c0ffAntiGrief|r: upgrade margin 30 item levels (allowed 0-30)", "clamp message")
-  cmd("margin -4"); eq(ns.db.upgradeMargin, 0, "clamped low")
-  cmd("margin 6.6"); eq(ns.db.upgradeMargin, 7, "rounded")
-  cmd("margin 9"); eq(S.chat[#S.chat], "|cff40c0ffAntiGrief|r: upgrade margin 9 item levels", "in range: no note")
-  cmd("margin x"); eq(S.chat[#S.chat], "|cff40c0ffAntiGrief|r: usage: /ag margin <0-30>", "usage")
-  eq(ns.db.upgradeMargin, 9, "unchanged by bad input")
-  cmd("help"); eq(S.chatCount("/ag margin 0-30 - "), 1, "help")
-  reloadWith({ upgradeMargin = 45 })
-  eq(ns.db.upgradeMargin, 30, "saved value above the range clamped on load")
+test("/ag gear shows what each item scores for the player, not item levels", function()
+  party()
+  S.units.party1.items = { [1] = I.clothHelm63, [16] = I.touchedByLight }
+  S.talents = { 31, 0, 0 }
+  scanBob()
+  SlashCmdList.ANTIGRIEF("gear bob")
+  eq(S.chatCount("1: " .. I.clothHelm63 .. " (score 0.0)"), 1, "Intellect for a warrior")
+  eq(S.chatCount("(not scored)"), 1, "nothing to score")
+  eq(S.chatCount("scored by AntiGrief's own weights"), 1, "says by what")
+  eq(S.chatCount("the best of their class's specs"), 0, "spec known")
+  eq(S.chatCount("ilvl"), 0, "no item level")
 end)
 
 -- Output tab: a chat window named AntiGrief receives everything ----------
@@ -2705,8 +2778,7 @@ end)
 test("alerts: a Need logged below the threshold still alerts when a later look finds it worse", function()
   party()
   S.units.party1.noInspect = true -- Bob can't be scanned yet
-  S.units.party1.items[5] = I.plateChest -- ilvl 66
-  ns.db.upgradeMargin = 5
+  S.units.party1.items[5] = I.plateChest
   S.fire("CHAT_MSG_LOOT", NEED("Bob", I.leatherChest)) -- Low (lower armor type), held for a scan
   S.advance(10)
   eq(#ns.db.log, 1, "logged after the wait"); eq(ns.db.log[1].sev, 1, "as Low")
@@ -2716,30 +2788,27 @@ test("alerts: a Need logged below the threshold still alerts when a later look f
   eq(S.notified[#S.notified], "party1", "inspected Bob")
   S.fire("INSPECT_READY", GUID.bob)
   S.fire("CHAT_MSG_LOOT", ROLLED(40, I.leatherChest, "Bob")) -- the result line, now with gear
-  eq(S.chatCount("rolled Need on"), 1, "alerts now: item level 60 vs their 66")
+  eq(S.chatCount("rolled Need on"), 1, "alerts now: worse than what he wears")
   eq(#ns.db.log, 1, "the same entry, updated"); eq(ns.db.log[1].sev, 2, "now Medium")
   S.fire("CHAT_MSG_LOOT", ROLLED(40, I.leatherChest, "Bob"))
   eq(S.chatCount("rolled Need on"), 1, "a repeat that isn't worse stays quiet")
 end)
 
-test("announce: links in the reason become plain names, and the message fits in 255 characters", function()
+test("announce: the drop is linked, and the message fits in 255 characters", function()
   party()
   S.units.party1.items[5] = I.plateChest
   ns.Inspect.Queue(GUID.bob, true)
   scanBob()
   S.advance(1) -- scan finished
-  ns.db.announce, ns.db.upgradeMargin = true, 5
+  ns.db.announce = true
   S.fire("CHAT_MSG_LOOT", NEED("Bob", I.plateChestBoE))
   eq(#S.sent, 1, "sent")
   local msg = S.sent[1].msg
-  ok(msg:find("vs their [Breastplate of Might] (item level 66)", 1, true), "plain name: " .. msg)
+  ok(msg:find("below their current Chest", 1, true), "reason: " .. msg)
   ok(msg:find(I.plateChestBoE, 1, true), "the drop stays a link")
   eq(select(2, msg:gsub("|H", "")), 1, "one link only")
-  local long = S.AddItem { id = 3201, name = ("Very "):rep(50) .. "Long Breastplate", classID = ARMOR, subclassID = PLATE,
-    subType = "Plate", equipLoc = "INVTYPE_CHEST", ilvl = 66, minLevel = 60, stats = { ITEM_MOD_STRENGTH_SHORT = 20 } }
-  ns.Inspect.cache[GUID.bob].items[5] = long -- as if he wore it at the scan
   S.advance(31)
-  local worse = S.AddItem { id = 3204, name = "Dented Breastplate", classID = ARMOR, subclassID = PLATE,
+  local worse = S.AddItem { id = 3204, name = ("Very "):rep(24) .. "Dented Breastplate", classID = ARMOR, subclassID = PLATE,
     subType = "Plate", equipLoc = "INVTYPE_CHEST", ilvl = 50, minLevel = 45, stats = { ITEM_MOD_STRENGTH_SHORT = 5 } }
   S.fire("CHAT_MSG_LOOT", NEED("Bob", worse))
   local last = S.sent[#S.sent].msg
@@ -3033,9 +3102,9 @@ test("notice: shown once, 5 s after entering the world, with what's installed", 
   ok(text:find("Supported: ForeverMyBIS (recommended), Forever Leveling BiS and Pawn.", 1, true), "supported tools, FMB recommended")
   ok(text:find("Forever Leveling BiS: |cff999999not installed", 1, true), "FLBiS not installed")
   ok(text:find("must be installed for AntiGrief to use it", 1, true), "must be installed")
-  ok(text:find("basic item-level comparison", 1, true), "fallback named")
+  ok(text:find("its own, simpler stat weights", 1, true), "fallback named")
   ok(text:find("ForeverMyBIS: |cff999999not installed", 1, true), "FMB not installed")
-  ok(text:find("AntiGrief is using: |cffffd100the basic item-level comparison", 1, true), "using item level")
+  ok(text:find("AntiGrief is using: |cffffd100AntiGrief's own weights", 1, true), "using our own")
   local special = false
   for _, n in ipairs(UISpecialFrames) do if n == "AntiGriefScoringNotice" then special = true end end
   ok(special, "Escape closes it")
@@ -3318,7 +3387,7 @@ test("scan on Need: unscanned roller is inspected first, verdict uses the fresh 
   eq(S.chatCount("rolled Need on"), 0, "no alert yet")
   scanBob()
   eq(S.chatCount("rolled Need on"), 1, "one alert after the scan (select + result line held once)")
-  eq(S.chatCount("not an upgrade: item level 52 vs their"), 1, "upgrade check ran")
+  eq(S.chatCount("not an upgrade: AntiGrief scores it 40% below"), 1, "upgrade check ran")
   eq(S.chatCount("gear not scanned"), 0, "no unscanned note")
   S.advance(11)
   eq(S.chatCount("rolled Need on"), 1, "the timeout doesn't judge it again")
@@ -3353,7 +3422,7 @@ test("scan on Need: links not cached at the scan -> judged after Inspect's re-re
   S.fire("INSPECT_READY", GUID.bob)
   eq(S.chatCount("rolled Need on"), 0, "not judged against an empty-looking head slot")
   S.advance(0.7)
-  eq(S.chatCount("not an upgrade: item level 52 vs their"), 1, "judged on the re-read gear")
+  eq(S.chatCount("not an upgrade: AntiGrief scores it 40% below"), 1, "judged on the re-read gear")
 end)
 
 test("scan on Need: the roller jumps to the front of the inspect queue", function()
@@ -3391,18 +3460,18 @@ test("scan on Need: worn items whose details aren't loaded are requested, then c
   S.fire("INSPECT_READY", GUID.bob)
   eq(S.chatCount("rolled Need on"), 0, "waits for the cowl's details")
   S.advance(1)
-  eq(S.chatCount("not an upgrade: item level 52 vs their"), 1, "compared once loaded")
+  eq(S.chatCount("not an upgrade: AntiGrief scores it 40% below"), 1, "compared once loaded")
 end)
 
 test("upgrade check: a ring that hasn't loaded gives no verdict from the other one", function()
-  local function wornRing(id, ilvl, uncached)
+  local function wornRing(id, int, uncached)
     return S.AddItem { id = id, name = "Ring " .. id, classID = ARMOR, subclassID = 0, subType = "Miscellaneous",
-      equipLoc = "INVTYPE_FINGER", ilvl = ilvl, minLevel = 1, stats = { ITEM_MOD_INTELLECT_SHORT = 5 }, uncached = uncached }
+      equipLoc = "INVTYPE_FINGER", ilvl = 40, minLevel = 1, stats = { ITEM_MOD_INTELLECT_SHORT = int }, uncached = uncached }
   end
-  local drop, high = wornRing(3102, 40), wornRing(3103, 60)
+  local drop, high = wornRing(3102, 8), wornRing(3103, 14)
   local who = { name = "Bob", class = "MAGE", level = 60, items = { [11] = high, [12] = wornRing(3104, 20, true) } }
   expectNoFinding((evaluate(drop, who)), ns.Data.MEDIUM, "not an upgrade")
-  who.items[12] = wornRing(3105, 58)
+  who.items[12] = wornRing(3105, 13)
   local _, sev = evaluate(drop, who)
   eq(sev, ns.Data.MEDIUM, "both known: flagged")
 end)
@@ -3515,7 +3584,7 @@ test("drop scan: a Need is judged after 10 s if the new scan can't be made", fun
   S.advance(9.5)
   eq(S.chatCount("rolled Need on"), 0, "held")
   S.advance(0.5)
-  eq(S.chatCount("not an upgrade: item level 52 vs their"), 1, "judged on the last known gear")
+  eq(S.chatCount("not an upgrade: AntiGrief scores it 40% below"), 1, "judged on the last known gear")
 end)
 
 test("minimap: dragging moves it round the edge and saves the angle", function()
