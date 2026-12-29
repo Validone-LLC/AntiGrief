@@ -2173,6 +2173,46 @@ test("/ag gear shows what each item scores for the player, not item levels", fun
   eq(S.chatCount("ilvl"), 0, "no item level")
 end)
 
+test("/ag pretend shows the alert and the group message, and leaves no trace", function()
+  party()
+  local pretend = function(rest) SlashCmdList.ANTIGRIEF("pretend " .. rest) end
+  S.friends[GUID.bob] = true -- a friend can still be used to try it
+  pretend(I.spellDagger)
+  eq(S.chatCount("rolled Need on"), 1, "alert")
+  eq(S.chatCount("test, not a real roll"), 1, "marked")
+  eq(S.chatCount("announcing is off (/ag announce)"), 1, "says why the group didn't get it")
+  eq(#S.sent, 0, "nothing sent")
+  ns.db.announce = true
+  pretend("bob " .. I.spellDagger)
+  pretend(I.spellDagger .. " Bob")
+  eq(#S.sent, 2, "sent each time")
+  eq(S.sent[1].channel, "PARTY", "channel")
+  ok(S.sent[1].msg:find("[AntiGrief] (test) Bob's Need on ", 1, true), S.sent[1].msg)
+  eq(S.chatCount("group message sent to PARTY"), 2, "says so")
+  eq(#ns.db.log, 0, "not logged")
+  eq(next(ns._test.runFlags), nil, "not counted")
+  S.friends[GUID.bob] = nil
+  S.fire("CHAT_MSG_LOOT", NEED("Bob", I.spellDagger))
+  eq(#S.sent, 3, "a real Need right after is still announced")
+  ok(not S.sent[3].msg:find("(test)", 1, true), "and isn't marked")
+end)
+
+test("/ag pretend says why nothing was shown", function()
+  party()
+  ns.db.announce = true
+  local pretend = function(rest) SlashCmdList.ANTIGRIEF("pretend " .. rest) end
+  pretend("bob"); eq(S.chatCount("usage: /ag pretend"), 1, "no item")
+  pretend("Nobody " .. I.spellDagger); eq(S.chatCount("no group member named Nobody"), 1, "wrong name")
+  pretend(I.potion); eq(S.chatCount("doesn't judge this item"), 1, "not gear")
+  pretend("bob " .. I.plateChest); eq(S.chatCount("nothing to alert"), 1, "it suits him")
+  eq(#S.sent, 0, "nothing sent")
+  C_ChatInfo.InChatMessagingLockdown = function() return true end
+  pretend(I.spellDagger); eq(S.chatCount("the game blocks addon messages right now"), 1, "lockdown")
+  C_ChatInfo.InChatMessagingLockdown = nil
+  S.SetGroup({ player = S.units.player }, nil)
+  pretend(I.plateChest); eq(S.chatCount("not sent to the group: you're not in one"), 1, "solo: judged on yourself")
+end)
+
 -- Output tab: a chat window named AntiGrief receives everything ----------
 
 test("output: an 'AntiGrief' chat tab gets all messages; closed or missing tab falls back", function()

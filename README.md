@@ -57,6 +57,7 @@ Forever Leveling BiS only scores items for your own character, so AntiGrief take
 | `/ag on` / `/ag off` | Enable or disable |
 | `/ag log` | Open the log window |
 | `/ag test <shift-click an item>` | Judge an item against your group |
+| `/ag pretend [name] <shift-click an item>` | Try out the alert as if someone rolled Need on the item. With group announcements on, the group sees it too, marked "(test)" |
 | `/ag scan` | Re-scan the group's gear |
 | `/ag gear <name>` | Show a group member's scanned gear and what it scores for them |
 | `/ag sev 1-3` | Lowest severity that alerts (1 Low, 2 Medium, 3 High) |

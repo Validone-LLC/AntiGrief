@@ -15,6 +15,7 @@ For WoW: Forever 1.60.1. Existing settings and logs carry over.
 - If an item can't be scored, it's no longer called a downgrade. For rings, trinkets and one-handed weapons, both worn items have to be scored first.
 - One-handed weapons: with a shield or a held off-hand item, only the main hand is compared. One-handers aren't compared with a two-hander, or an off-hand weapon with a shield.
 - `/ag gear <name>` shows the player's spec and talent points, and what each item scores for them instead of its item level.
+- `/ag pretend [name] <item>` tries out the alert as if someone in your group rolled Need on the item, including the group announcement (marked "(test)") if you have it on. It says why if something can't be shown, and nothing goes in the log.
 - Strength no longer counts as a stat that doesn't suit a Hunter. Survival fights in melee on Forever and uses it.
 - With ForeverMyBIS, other players are judged by its own numbers. Your custom weights, talents, race, dungeon Hit setting and tank list no longer affect their level 60 scores.
 - With Forever Leveling BiS, a roller whose spec isn't known is no longer tried as its PvP builds, or as end-game builds they're too low level for. Those made poor Needs look better than they were.

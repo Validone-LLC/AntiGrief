@@ -361,16 +361,30 @@ local function AlertSound(sound)
 end
 
 -- The group announcement: the drop stays a link; any link inside the reason
--- becomes plain [Name], and
--- the reason is cut to keep the message within the 255-character chat limit.
+-- becomes plain [Name], and the reason is cut to keep the message within the
+-- 255-character chat limit. `test`: marked as one, so nobody takes it for real.
 local CHAT_MAX = 255
-local function AnnounceText(short, link, reason)
+local function AnnounceText(short, link, reason, test)
   reason = reason:gsub("|c[^|]*|H.-|h(%[.-%])|h|r", "%1"):gsub("|H.-|h(.-)|h", "%1")
     :gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[^:|]*:", ""):gsub("|r", "")
-  local head = ("[AntiGrief] %s's Need on %s doesn't look like a fit: "):format(short, link)
+  local head = ("[AntiGrief] %s%s's Need on %s doesn't look like a fit: "):format(test and "(test) " or "", short, link)
   local room = CHAT_MAX - #head
   if #reason > room then reason = room > 3 and (reason:sub(1, room - 3) .. "...") or "" end
   return head .. reason
+end
+
+-- Posts to the group's chat. Returns the channel, or nil and why not.
+local function SendToGroup(text)
+  -- A send blocked by chat lockdown isn't an error pcall can catch, so check first
+  local lockdown = C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown()
+  if lockdown then return nil, "the game blocks addon messages right now" end
+  local inInstance = LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE)
+  local channel = (inInstance and "INSTANCE_CHAT") or (IsInRaid() and "RAID") or "PARTY"
+  local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
+  if not send then return nil, "the game has no function for it" end
+  local ok, err = pcall(send, text, channel)
+  if not ok then return nil, tostring(err) end
+  return channel
 end
 
 -- Group announcements, rate-limited: each player+item once per ROLL_MEMORY,
@@ -378,18 +392,10 @@ end
 local announced, lastAnnounce = {}, nil
 local function Announce(key, text)
   if not ns.db.announce then return end
-  -- A send blocked by chat lockdown isn't an error pcall can catch, so check first
-  local lockdown = C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown()
-  if lockdown then return end
   local now = GetTime()
   PruneOlder(announced, now, ROLL_MEMORY)
   if announced[key] or (lastAnnounce and now - lastAnnounce < ANNOUNCE_GAP) then return end
-  local inInstance = LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE)
-  local channel = (inInstance and "INSTANCE_CHAT") or (IsInRaid() and "RAID") or "PARTY"
-  local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
-  if send and pcall(send, text, channel) then
-    announced[key], lastAnnounce = now, now
-  end
+  if SendToGroup(text) then announced[key], lastAnnounce = now, now end
 end
 
 ---------------------------------------------------------------------------
@@ -806,6 +812,57 @@ local function VerdictLine(r)
   return line
 end
 
+-- /ag pretend [name] <item>: shows the alert as if they had just rolled Need
+-- on the item: chat line, banner and, when announcing is on, the group message
+-- marked "(test)". Without a name, whoever the item suits least, others before
+-- you. Nothing is logged or counted, the friends and ignore lists and the
+-- announcement limits don't apply, and it says why when something can't be shown.
+local function Pretend(rest)
+  local link, ls, le = ExtractItemLink(rest)
+  if not link then Print("usage: /ag pretend [name] <shift-click an item>"); return end
+  local name = (rest:sub(1, ls - 1) .. rest:sub(le + 1)):match("^%s*(.-)%s*$")
+  local me = ns.GUID("player")
+  local wanted
+  if name ~= "" then
+    local unit = UnitByName(name)
+    wanted = unit and ns.GUID(unit)
+    if not wanted then Print("no group member named " .. name); return end
+  end
+  local results = EvaluateGroup(link)
+  if not results then Print("AntiGrief doesn't judge this item (not equippable gear)"); return end
+  local pick
+  for _, r in ipairs(results) do
+    if #r.findings > 0 and D.SEV_COLOR[r.maxSev] and (not wanted or r.who.guid == wanted) then
+      local other, pickOther = r.who.guid ~= me, pick and pick.who.guid ~= me
+      if not pick or (other and not pickOther) or (other == pickOther and r.maxSev > pick.maxSev) then pick = r end
+    end
+  end
+  if not pick then
+    Print(("nothing to alert: %s suits %s. Try an item that doesn't."):format(link, name ~= "" and name or "everyone here"))
+    return
+  end
+
+  local who, findings = pick.who, pick.findings
+  SortFindings(findings)
+  local short = Short(who.name)
+  local notes = { "test, not a real roll" }
+  if not who.items then notes[2] = "gear not scanned" end
+  Print(FlagLine(who.name, "rolled Need on %s", link, findings, pick.maxSev, notes))
+  Banner(("AntiGrief: %s's Need on %s doesn't fit"):format(short, link))
+  if pick.maxSev < (ns.db.minSeverity or 2) then
+    Line("a real roll wouldn't alert: you're only alerted at " .. (D.SEV_NAME[ns.db.minSeverity] or "?") .. " and above")
+  end
+  if not ns.db.screen then Line("no banner: it's off (/ag screen)") end
+  if not ns.db.announce then
+    Line("not sent to the group: announcing is off (/ag announce)")
+  elseif not IsInGroup() then
+    Line("not sent to the group: you're not in one")
+  else
+    local channel, why = SendToGroup(AnnounceText(short, link, findings[1].text, true))
+    Line(channel and ("group message sent to " .. channel) or ("not sent to the group: " .. why))
+  end
+end
+
 ---------------------------------------------------------------------------
 -- Drop report (START_LOOT_ROLL). Private: never sent to group chat.
 ---------------------------------------------------------------------------
@@ -913,6 +970,7 @@ local HELP = {
   "/ag scan - re-scan the group's gear",
   "/ag gear <name> - show a member's scanned gear and what it scores for them",
   "/ag test <shift-click item> - evaluate an item against the group",
+  "/ag pretend [name] <item> - try out the alert, as if they rolled Need on it",
   "/ag sev 1-3 - alert threshold (1 Low, 2 Medium, 3 High)",
   "/ag drops - toggle the fit report on new drops (alias: hints)",
   "/ag scoring auto | fmb | flb | pawn | own - what judges upgrades: ForeverMyBIS, Forever Leveling BiS, Pawn or AntiGrief's own weights",
@@ -1217,6 +1275,8 @@ SlashCmdList.ANTIGRIEF = function(input)
       Print(VerdictLine(r))
       for _, f in ipairs(r.findings) do Line(("[%s] %s"):format(D.SEV_NAME[f.sev], f.text)) end
     end
+
+  elseif cmd == "pretend" then Pretend(rest)
 
   elseif cmd == "sev" then
     local n = tonumber(rest)
