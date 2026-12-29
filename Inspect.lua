@@ -12,7 +12,7 @@ local RETRY_AFTER = 8     -- wait before retrying someone out of range
 local LINK_RETRY  = 0.6   -- re-read slots whose links weren't cached yet
 local EMPTY_TRIES = 3     -- inspects that found no gear at all before it's believed
 
-Inspect.cache = {}        -- guid -> { guid, name, class, level, spec, items = { [slot] = link }, ids = { [slot] = itemID }, time }
+Inspect.cache = {}        -- guid -> { guid, name, class, level, spec, talents, items = { [slot] = link }, ids = { [slot] = itemID }, time }
 -- Optional hook, called as onScan(guid, entry) after each completed inspect
 -- (the equip check in AntiGrief.lua uses it). Errors are caught.
 Inspect.onScan = nil
@@ -74,7 +74,7 @@ function Inspect.Who(unit)
   local c = Inspect.cache[guid]
   if c then
     who.items, who.scanned = c.items, c.time
-    who.spec = who.spec or c.spec
+    who.spec, who.talents = who.spec or c.spec, c.talents
   end
   return who
 end
@@ -236,7 +236,9 @@ function Inspect.OnInspectReady(guid)
 
   local entry = Basic(unit)
   entry.items, entry.ids, entry.time = {}, {}, GetTime()
-  entry.spec = D.InspectSpecID(unit) -- nil when unknown (0, secret, API missing)
+  -- by talents first (Forever has no spec IDs of its own); nil when unknown
+  local talentSpec, talents = D.InspectTalents(entry.class)
+  entry.spec, entry.talents = talentSpec or D.InspectSpecID(unit), talents
   local missing = ReadItems(unit, entry)
   -- Nothing at all in any slot: the inspect data was cleared or replaced
   -- under us (another addon's inspect, out of range). Caching it would make

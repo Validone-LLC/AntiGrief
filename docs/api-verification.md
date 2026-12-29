@@ -180,6 +180,7 @@ Checked 2026-11-12 against [BUI] `forever` branch. `SS/` = `Interface/AddOns/Bli
 
 ## In-game-only checks
 
+0. **Answered 2026-12-29:** after an inspect on 1.60.1, `C_Traits.HasValidInspectData()` is `true` and `C_Traits.GetConfigInfo(-1)` (`INSPECT_TRAIT_CONFIG_ID`) returns the player's config (type 4, one tree ID; 1117 for a warrior). `D.InspectTalents` reads it. Still to confirm: the ranks from `GetNodeInfo(-1, nodeID)`; `/ag gear <name>` shows them.
 1. `/dump C_SpecializationInfo.GetSpecialization()` and `/dump C_SpecializationInfo.GetInspectSpecialization("party1")` after an inspect. Does Forever return specs at all, and are the IDs 65/66/70, 262-264, 102-105?
 2. A real Need line: confirm `CHAT_MSG_LOOT` text matches `LOOT_ROLL_NEED` with the `|HlootHistory:` prefix, whether the player name has a realm suffix, colour codes or a `|Hplayer:` link, and what your own rolled-result line looks like.
 3. Item link colour format on Forever (`|cnIQ4:` vs `|cffRRGGBB`). Both are handled.

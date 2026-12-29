@@ -2859,7 +2859,8 @@ test("flb api 9: PvP builds, and end-game builds above the roller's level, aren'
   eq(specs(20), "retribution", "level 20"); eq(specs(30), "retribution,shockadin", "level 30")
   eq(specs(60), "retribution,shockadin,combatvenom", "level 60: no PvP build")
   eq(specs(0), "retribution,shockadin,combatvenom", "unknown level counts as 60")
-  eq(specs(20, 70), "retribution", "a known spec is judged alone")
+  eq(specs(20, 70), "retribution", "a known spec, too low for its build")
+  eq(specs(60, 70), "retribution,shockadin", "with the build from its own tree, no other spec's")
   a.GetBuild = function() error("boom") end
   eq(#ns.Rules.FLBSpecsFor("PALADIN", nil, 60), 4, "GetBuild error: all listed")
 end)
@@ -2882,6 +2883,63 @@ test("stats: Strength suits a Hunter; Intellect suits Retribution and Enhancemen
   local belt = S.AddItem { id = 3202, name = "Ritual Girdle", classID = ARMOR, subclassID = 3, subType = "Mail",
     equipLoc = "INVTYPE_WAIST", ilvl = 50, minLevel = 45, stats = { ITEM_MOD_STRENGTH_SHORT = 10, ITEM_MOD_SPELL_POWER_SHORT = 8 } }
   expectNoFinding(evaluate(belt, { name = "Hun", class = "HUNTER", level = 46 }), 3, "don't suit")
+end)
+
+local function scanTalents(class, points)
+  party({ party1 = { guid = GUID.ann, name = "Ann", class = class, level = 60, items = { [1] = I.clothHelm63 } } })
+  S.talents = points
+  ns.Inspect.cache[GUID.ann] = nil
+  ns.Inspect.Queue(GUID.ann, true)
+  S.advance(3)
+  S.fire("INSPECT_READY", GUID.ann)
+  local who = ns.Inspect.Who("party1")
+  S.talents = nil
+  return who.spec, who.talents, who
+end
+
+test("talents: an inspect gives the spec by the tree with most points", function()
+  local spec, text = scanTalents("WARRIOR", { 31, 20, 0 })
+  eq(spec, 71, "Arms"); eq(text, "31/20/0", "points")
+  eq((scanTalents("PALADIN", { 5, 0, 46 })), 70, "third paladin tree = Retribution")
+  eq((scanTalents("DRUID", { 0, 20, 31 })), 105, "third druid tree = Restoration")
+end)
+
+test("talents: too few points, a split build or no data -> spec unknown", function()
+  local spec, text = scanTalents("MAGE", { 9, 0, 0 })
+  eq(spec, nil, "9 points"); eq(text, "9/0/0", "still shown")
+  eq((scanTalents("MAGE", { 10, 0, 0 })), 62, "10 points")
+  eq((scanTalents("MAGE", { 20, 11, 20 })), nil, "no majority")
+  spec, text = scanTalents("MAGE", nil)
+  eq(spec, nil, "no data"); eq(text, nil, "no points")
+  local real = C_Traits.GetNodeInfo
+  C_Traits.GetNodeInfo = function() error("boom") end
+  spec = scanTalents("MAGE", { 31, 0, 0 })
+  C_Traits.GetNodeInfo = real
+  eq(spec, nil, "API error")
+end)
+
+test("talents: shared trees try both ways to play them, under the spec's name", function()
+  local fmb = fakeFMB({})
+  fmb.classes.druid = { treeSpecs = { "druid-balance", "druid-feral", "druid-restoration" },
+    specs = { "druid-balance", "druid-feral", "druid-feral-tank", "druid-restoration" } }
+  fmb.specs["druid-feral"] = { name = "Feral" }
+  eq(table.concat(ns.Rules.FMBSpecsFor("DRUID", 103), ","), "druid-feral,druid-feral-tank", "fmb cat and bear")
+  eq(#ns.Rules.FMBSpecsFor("DRUID", 105), 1, "fmb restoration alone")
+  fmb.ScoreLink = function() return 10 end
+  local _, name = ns.Rules.FMBBestScore(I.leatherChest, { class = "DRUID", spec = 103, level = 60 }, "INVTYPE_CHEST")
+  eq(name, "Feral", "fmb name")
+  fakeFLB(sameFor("DRUID", { agi = 1 }))
+  eq(table.concat(ns.Rules.FLBSpecsFor("DRUID", 103), ","), "feral,bear", "flb cat and bear")
+  _, name = ns.Rules.FLBBestScore(I.leatherChest, { class = "DRUID", spec = 103, level = 60 }, "INVTYPE_CHEST")
+  eq(name, "Feral", "flb name")
+  eq(table.concat(ns.Rules.FLBSpecsFor("HUNTER", 255), ","), "survival,survivalmelee", "flb survival")
+end)
+
+test("talents: Strength on a Holy Paladin is flagged for the spec, not on Retribution", function()
+  local _, _, holy = scanTalents("PALADIN", { 40, 11, 0 })
+  expectFinding(evaluate(I.plateChest, holy), 3, "don't suit a Holy Paladin")
+  local _, _, ret = scanTalents("PALADIN", { 0, 11, 40 })
+  expectNoFinding(evaluate(I.plateChest, ret), 3, "don't suit")
 end)
 
 test("notice: hiding the whole UI (Alt+Z) doesn't count as read", function()

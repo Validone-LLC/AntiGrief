@@ -1194,7 +1194,8 @@ SlashCmdList.ANTIGRIEF = function(input)
     if not who then Print("no group member named " .. rest); return end
     local name = who.name or rest
     if not who.items then Print(name .. " hasn't been scanned yet"); return end
-    Print(("%s (%s %d, spec ID %s):"):format(name, D.ClassName(who.class), who.level or 0, tostring(who.spec or "unknown")))
+    Print(("%s (%s %d, spec %s%s):"):format(name, D.ClassName(who.class), who.level or 0,
+      D.SPEC_NAME[who.spec] or (who.spec and "ID " .. who.spec) or "unknown", who.talents and ", talents " .. who.talents or ""))
     for _, slot in ipairs(D.INSPECT_SLOTS) do
       local link = who.items[slot]
       if link then Line(("%d: %s (ilvl %s)"):format(slot, link, tostring(Rules.ItemLevelOf(link) or "?"))) end

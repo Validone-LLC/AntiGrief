@@ -157,7 +157,13 @@ function Rules.Evaluate(link, who)
     end
     if anyBucket and not anyUseful then
       statFlagged = true
-      add(D.HIGH, ("stats/effects (%s) don't suit a %s"):format(table.concat(Labels(found), ", "), className))
+      -- name the spec when it, not the class, decided
+      local suits, article = className, "a"
+      if who.spec and D.SPEC_STATS[who.spec] then
+        suits = D.SPEC_NAME[who.spec] .. " " .. className
+        if suits:find("^[AEIOU]") then article = "an" end
+      end
+      add(D.HIGH, ("stats/effects (%s) don't suit %s %s"):format(table.concat(Labels(found), ", "), article, suits))
     else
       -- stats fit, but an Equip/Use effect doesn't: a Low note only
       local offRole = Labels(effects, useful)

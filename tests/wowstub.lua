@@ -337,6 +337,20 @@ C_TooltipInfo = {
   end,
 }
 
+-- S.talents = { points, points, points }: the inspected player's trees (nil =
+-- no talent data). Two nodes per tree, listed out of order.
+C_Traits = {
+  HasValidInspectData = function() return S.talents ~= nil end,
+  GetConfigInfo = function(id) if S.talents and id == -1 then return { ID = -1, type = 4, treeIDs = { 1117 } } end end,
+  GetTreeNodes = function() return { 32, 11, 21, 12, 31, 22 } end,
+  GetNodeInfo = function(_, node)
+    local tree, cell = math.floor(node / 10), node % 10
+    local p = S.talents[tree] or 0
+    local first = math.min(p, 5)
+    return { posX = tree * 4000 + cell * 600, activeRank = cell == 1 and first or p - first }
+  end,
+}
+
 C_AddOns = { IsAddOnLoaded = function() return false end }
 
 function GetLootRollItemLink(id) return S.rolls[id] end

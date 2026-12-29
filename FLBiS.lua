@@ -51,6 +51,14 @@ local function SpecName(spec)
   return SPEC_NAME[spec] or (spec:sub(1, 1):upper() .. spec:sub(2))
 end
 
+-- The spec's name for a finding; nil when every spec of the class was tried.
+-- "Feral", not "Feral (cat)", when the bear was tried too.
+local function JudgedName(specs, known)
+  if #specs == 1 then return SpecName(specs[1]) end
+  if not known then return nil end
+  return (SpecName(specs[1]):gsub(" %(.*%)$", ""))
+end
+
 -- Since API version 7 GetSpecs also lists builds. PvP builds (9) are left out:
 -- they pay for Stamina and armor by *your* Damage / Survival slider. So are
 -- end-game builds the roller is too low for, which keep level 60 weights.
@@ -64,7 +72,18 @@ local function IsCandidate(a, classToken, spec, level)
   return level >= (tonumber(build.fromLevel) or 0)
 end
 
--- Spec keys to judge a roller by: their own spec when known, else all of the class's
+-- Played from the same talent tree: the talents alone can't tell them apart
+local SAME_TREE = { [103] = "bear", [255] = "survivalmelee" }
+
+local function ParentOf(a, classToken, spec)
+  if type(a.GetBuild) ~= "function" then return nil end
+  local ok, build = pcall(a.GetBuild, classToken, spec)
+  return ok and type(build) == "table" and build.parent or nil
+end
+
+-- Spec keys to judge a roller by: their own spec when known (with the builds
+-- and specs played from its tree), else all of the class's. Second return:
+-- true for their own spec.
 local function SpecsFor(a, classToken, specID, level)
   if type(classToken) ~= "string" then return {} end
   local ok, list = pcall(a.GetSpecs, classToken)
@@ -72,7 +91,15 @@ local function SpecsFor(a, classToken, specID, level)
   local own = SPEC_KEY[specID]
   if own then
     for _, s in ipairs(list) do
-      if s == own then return { own } end
+      if s == own then
+        local mine = { own }
+        for _, b in ipairs(list) do
+          if b == SAME_TREE[specID] or (ParentOf(a, classToken, b) == own and IsCandidate(a, classToken, b, level)) then
+            mine[#mine + 1] = b
+          end
+        end
+        return mine, true
+      end
     end
   end
   local out = {}
@@ -83,7 +110,8 @@ local function SpecsFor(a, classToken, specID, level)
 end
 Rules.FLBSpecsFor = function(classToken, specID, level)
   local a = API()
-  return a and SpecsFor(a, classToken, specID, level) or {}
+  if not a then return {} end
+  return SpecsFor(a, classToken, specID, level)
 end
 
 -- Game stat keys (GetItemStats) -> the API's weight keys
@@ -246,14 +274,14 @@ function Rules.FLBBestScore(link, who, equipLoc)
   if not a or not who or NO_VALUE_SKIP[equipLoc] then return nil end
   local slots = D.SLOTS_FOR[equipLoc]
   if not slots or not HasRealStats(link) then return nil end
-  local specs = SpecsFor(a, who.class, who.spec, who.level)
+  local specs, known = SpecsFor(a, who.class, who.spec, who.level)
   local best
   for _, spec in ipairs(specs) do
     local v = Score(a, link, slots[1], who.class, spec, who.level)
     if v and (not best or v > best) then best = v end
   end
   if best == nil then return nil end
-  return best, (#specs == 1) and SpecName(specs[1]) or nil
+  return best, JudgedName(specs, known)
 end
 
 local NOISE = 0.5 -- within half a point of what they wear counts as even
@@ -268,7 +296,7 @@ function Rules.FLBUpgradeCheck(link, who, slots)
   for _, slot in ipairs(slots) do
     if not who.items[slot] then return nil end -- empty slot: always an upgrade
   end
-  local specs = SpecsFor(a, who.class, who.spec, who.level)
+  local specs, known = SpecsFor(a, who.class, who.spec, who.level)
   local bestDelta
   for _, spec in ipairs(specs) do
     for _, slot in ipairs(slots) do
@@ -282,5 +310,5 @@ function Rules.FLBUpgradeCheck(link, who, slots)
     end
   end
   if not bestDelta then return nil end
-  return bestDelta, (#specs == 1) and SpecName(specs[1]) or nil
+  return bestDelta, JudgedName(specs, known)
 end

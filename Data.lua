@@ -46,6 +46,75 @@ function D.InspectSpecID(unit)
   return id
 end
 
+-- Forever has classic talent trees and reports no spec, but an inspect does
+-- bring the player's talents (seen in game 2026-12-29). All three trees share
+-- one trait tree; each sits thousands of units apart on x (cells are 600
+-- apart), so gaps in posX separate them, left to right in talent-tab order.
+local TREE_SPECS = {
+  WARRIOR = { 71, 72, 73 }, PALADIN = { 65, 66, 70 }, HUNTER = { 253, 254, 255 },
+  ROGUE = { 259, 260, 261 }, PRIEST = { 256, 257, 258 }, SHAMAN = { 262, 263, 264 },
+  MAGE = { 62, 63, 64 }, WARLOCK = { 265, 266, 267 }, DRUID = { 102, 103, 105 },
+}
+local TREE_GAP = 1000
+local MIN_TALENTS = 10 -- fewer points than this say too little about a spec
+
+-- Points per tree, { n, n, n }, or nil when the trees don't read
+local function TreePoints(configID)
+  local config = C_Traits.GetConfigInfo(configID)
+  local treeID = type(config) == "table" and config.treeIDs and config.treeIDs[1]
+  if not treeID or Secret(treeID) then return nil end
+  local nodes = {}
+  for _, nodeID in ipairs(C_Traits.GetTreeNodes(treeID) or {}) do
+    local info = C_Traits.GetNodeInfo(configID, nodeID)
+    if type(info) == "table" and info.posX then
+      local rank = info.activeRank or info.ranksPurchased or 0
+      if Secret(info.posX) or Secret(rank) then return nil end
+      nodes[#nodes + 1] = { x = info.posX, rank = rank }
+    end
+  end
+  table.sort(nodes, function(a, b) return a.x < b.x end)
+  local points, last = {}, nil
+  for _, n in ipairs(nodes) do
+    if not last or n.x - last > TREE_GAP then points[#points + 1] = 0 end
+    points[#points] = points[#points] + n.rank
+    last = n.x
+  end
+  return #points == 3 and points or nil
+end
+
+-- The inspected player's spec ID by talents, and their points ("31/20/0").
+-- Valid after INSPECT_READY, until ClearInspectPlayer. The spec is nil unless
+-- one tree holds more than half of at least MIN_TALENTS points: a split or
+-- barely started build is judged as every spec of the class.
+function D.InspectTalents(class)
+  local ids = TREE_SPECS[class]
+  if not (ids and C_Traits and C_Traits.HasValidInspectData and C_Traits.GetConfigInfo
+      and C_Traits.GetTreeNodes and C_Traits.GetNodeInfo) then return nil end
+  local okValid, valid = pcall(C_Traits.HasValidInspectData)
+  if not okValid or Secret(valid) or not valid then return nil end
+  local consts = Constants and Constants.TraitConsts
+  local ok, points = pcall(TreePoints, (consts and consts.INSPECT_TRAIT_CONFIG_ID) or -1)
+  if not ok or not points then return nil end
+  local total, spec = points[1] + points[2] + points[3], nil
+  if total >= MIN_TALENTS then
+    for i, p in ipairs(points) do
+      if p * 2 > total then spec = ids[i] end
+    end
+  end
+  return spec, table.concat(points, "/")
+end
+
+D.SPEC_NAME = {
+  [71] = "Arms", [72] = "Fury", [73] = "Protection", [65] = "Holy", [66] = "Protection", [70] = "Retribution",
+  [253] = "Beast Mastery", [254] = "Marksmanship", [255] = "Survival",
+  [259] = "Assassination", [260] = "Combat", [261] = "Subtlety",
+  [256] = "Discipline", [257] = "Holy", [258] = "Shadow",
+  [262] = "Elemental", [263] = "Enhancement", [264] = "Restoration",
+  [62] = "Arcane", [63] = "Fire", [64] = "Frost",
+  [265] = "Affliction", [266] = "Demonology", [267] = "Destruction",
+  [102] = "Balance", [103] = "Feral", [104] = "Feral", [105] = "Restoration",
+}
+
 -- On-screen banner. RaidNotice_AddMessage is a deprecation fallback
 -- (Blizzard_DeprecatedRaidWarning, loaded only while the CVar
 -- loadDeprecationFallbacks is 1); RaidWarningUtil.AddMessage is current.
@@ -235,10 +304,8 @@ D.IGNORE_LOC = { INVTYPE_BODY = true, INVTYPE_TABARD = true, INVTYPE_NON_EQUIP_I
 D.INSPECT_SLOTS = { 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, RANGED_SLOT }
 
 -- Useful buckets by current spec, for hybrids. Keys are modern WoW
--- specialization IDs; confirm Forever's in game (/ag gear prints them).
--- Unverified: Pawn 2.14.1 treats Forever as having no specs
--- (VgerCore.SpecsExist is false for build 16001), so the spec APIs may return
--- 0 there; everything then falls back to D.STATS.
+-- specialization IDs; on Forever they come from the talent trees
+-- (D.InspectTalents). Unknown spec: everything falls back to D.STATS.
 local CASTER_SET = { INT=true, CASTER=true }
 -- Ret and Enhancement also gain from Intellect and spell power on Forever
 local HYBRID_MELEE_SET = { STR=true, AGI=true, AP=true, INT=true, CASTER=true }

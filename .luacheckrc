@@ -19,7 +19,7 @@ globals = {
 -- WoW API and global strings the addon reads
 read_globals = {
   -- C_ namespaces
-  "C_AddOns", "C_ChatInfo", "C_Item", "C_SpecializationInfo", "C_Timer", "C_TooltipInfo",
+  "C_AddOns", "C_ChatInfo", "C_Item", "C_SpecializationInfo", "C_Timer", "C_TooltipInfo", "C_Traits",
   "Enum", "RaidWarningUtil",
   -- items
   "GetItemInfo", "GetItemInfoInstant", "GetItemStats", "GetDetailedItemLevelInfo",
